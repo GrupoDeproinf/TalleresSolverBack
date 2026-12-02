@@ -23,7 +23,7 @@ const consulta = (filtros = [], lim = Infinity) => ({
     const docs = [...store.keys()]
       .filter((id) => filtros.every(([c, op, v]) => {
         const x = store.get(id)[c];
-        return op === '==' ? x === v : op === '<=' ? x <= v : false;
+        return op === '==' ? x === v : op === '<=' ? x <= v : op === 'in' ? v.includes(x) : false;
       }))
       .slice(0, lim)
       .map(snapDoc);
@@ -114,6 +114,26 @@ const ok = (cond, texto) => { console.log(`${cond ? '✔' : '✘ FALLO'}  ${text
   ok(s.yaRegistrados === 2 && !store.has('borrador-taller-0005') && !store.has('borrador-taller-0006'), 'borra los borradores de quien ya tiene cuenta (por correo o por teléfono)');
   ok(store.has('borrador-taller-0007') && s.avisados === 1 && recibidos.length === antes + 1 && recibidos[recibidos.length - 1].body.telefono === '+584247770000', 'solo avisa a quien de verdad no terminó');
   ok(R.variantesTelefono('+58 414 660 2781').includes('04146602781') && R.variantesTelefono('0414-6602781').includes('+584146602781'), 'reconoce el mismo teléfono escrito de distintas formas');
+  ok(!R.variantesTelefono('+1 305 414 6602781').includes('04146602781') && !R.variantesTelefono('+13054146602').some((t) => t.endsWith('4146602') && t.length === 11 && t.startsWith('0')), 'un número extranjero no se confunde con uno venezolano');
+
+  // Más de 200 borradores: el que ya tiene cuenta también se encuentra al final.
+  store.clear();
+  for (let i = 0; i < 230; i += 1) {
+    await R.guardarProgreso({ body: { borradorId: `borrador-lote-${String(i).padStart(4, '0')}`, paso: 1, phone: `+58424${String(1000000 + i)}` } }, res());
+  }
+  usuarios.set('u-ultimo', { email: 'x@y.com', phone: '04241000229', typeUser: 'Cliente' });
+  delete process.env.REGISTRO_INCOMPLETO_WEBHOOK_URL;
+  s = await R.revisarRegistrosIncompletos();
+  ok(s.yaRegistrados === 1 && !store.has('borrador-lote-0229') && store.size === 229, 'revisa todos los borradores, no solo los primeros 200');
+
+  // Alta como conductor con el teléfono en otro formato: se borra al momento.
+  store.clear();
+  await R.guardarProgreso({ body: { borradorId: 'borrador-taller-0008', paso: 2, whatsapp: '+58 414 660 2781' } }, res());
+  await R.marcarCompletado({ email: 'nadie@correo.com', phone: '04146602781' });
+  ok(!store.has('borrador-taller-0008'), 'al registrarse como conductor se borra su borrador aunque el teléfono venga en otro formato');
+  await R.guardarProgreso({ body: { borradorId: 'borrador-taller-0009', paso: 2, phone: '+584240009999' } }, res());
+  await R.marcarCompletado({ email: '', phone: '+13055550000' });
+  ok(store.has('borrador-taller-0009'), 'otro número no borra borradores ajenos');
 
   console.log('\nEjemplo del aviso que recibe el webhook:\n' + JSON.stringify(a.body, null, 2));
   server.close();

@@ -968,7 +968,7 @@ const SaveClient = async (req, res) => {
 
     // Si antes empezó un registro de taller con este correo o teléfono, ya
     // tiene cuenta: su borrador sale de «Registros incompletos».
-    require("./registroIncompleto").marcarCompletado({ email, phone });
+    await require("./registroIncompleto").marcarCompletado({ email, phone });
 
     // Responder con el ID del documento creado o actualizado
     res.status(201).send({ message: "Usuario guardado con éxito", uid: uid });
@@ -1095,7 +1095,7 @@ const SaveClientGoogle = async (req, res) => {
       console.error("Error al enviar el correo de bienvenida:", emailError);
     }
 
-    require("./registroIncompleto").marcarCompletado({
+    await require("./registroIncompleto").marcarCompletado({
       email: infoUserCreated.email,
       phone: infoUserCreated.phone,
     });

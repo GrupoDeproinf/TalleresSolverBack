@@ -132,11 +132,13 @@ const guardarProgreso = async (req, res) => {
 /** Al completarse un registro, se retiran sus borradores (por correo o teléfono). */
 const marcarCompletado = async ({ email, phone }) => {
   try {
-    const consultas = [];
     const correo = texto(email).toLowerCase();
-    const tel = soloTelefono(phone);
-    if (correo) consultas.push(db.collection(COLECCION).where('email', '==', correo).get());
-    if (tel) consultas.push(db.collection(COLECCION).where('phone', '==', tel).get());
+    const telefonos = variantesTelefono(phone);
+    const consultas = [
+      buscarEn(COLECCION, 'email', [correo]),
+      buscarEn(COLECCION, 'phone', telefonos),
+      buscarEn(COLECCION, 'whatsapp', telefonos),
+    ].filter(Boolean);
     const resultados = await Promise.all(consultas);
     const refs = new Map();
     resultados.forEach((snap) => snap.forEach((d) => refs.set(d.id, d.ref)));
@@ -146,28 +148,46 @@ const marcarCompletado = async ({ email, phone }) => {
   }
 };
 
-/** Variantes con que puede estar guardado un teléfono venezolano en `Usuarios`. */
+/**
+ * Formas en que puede estar guardado un mismo teléfono (0414…, 414…, 58414…,
+ * +58414…). Solo se generan variantes para números venezolanos reconocibles;
+ * cualquier otro número se busca tal cual, para no confundir un número
+ * extranjero con uno local que termine igual.
+ */
 const variantesTelefono = (v) => {
-  const digitos = String(v == null ? '' : v).replace(/\D/g, '');
-  if (digitos.length < 10) return [];
-  const local = digitos.slice(-10);
-  return [...new Set([digitos, `+${digitos}`, local, `0${local}`, `58${local}`, `+58${local}`])];
+  const crudo = soloTelefono(v);
+  const digitos = crudo.replace(/\D/g, '');
+  let local = null;
+  if (digitos.length === 12 && digitos.startsWith('58')) local = digitos.slice(2);
+  else if (digitos.length === 11 && digitos.startsWith('0')) local = digitos.slice(1);
+  else if (digitos.length === 10 && /^[24]/.test(digitos)) local = digitos;
+  if (local) return [...new Set([local, `0${local}`, `58${local}`, `+58${local}`])];
+  if (digitos.length < 7) return [];
+  return [...new Set([crudo, digitos, `+${digitos}`])];
+};
+
+/** Busca en `coleccion` documentos cuyo campo coincida con alguno de los valores (máx. 30). */
+const buscarEn = (coleccion, campo, valores, limite) => {
+  const lista = [...new Set(valores.filter(Boolean))].slice(0, 30);
+  if (!lista.length) return null;
+  let q = db.collection(coleccion).where(campo, 'in', lista);
+  if (limite) q = q.limit(limite);
+  return q.get();
 };
 
 /**
  * ¿La persona del borrador ya tiene cuenta (conductor o taller) con ese correo
  * o teléfono? Pasa cuando empieza el registro de taller y termina
  * registrándose como conductor: el borrador ya no tiene sentido y no hay que
- * escribirle para que «termine» un taller.
+ * escribirle para que «termine» un taller. Como mucho dos consultas.
  */
 const yaTieneCuenta = async (d) => {
-  const usuarios = db.collection('Usuarios');
-  const consultas = [];
   const correo = texto(d.email).toLowerCase();
-  if (correo) consultas.push(usuarios.where('email', '==', correo).limit(1).get());
-  variantesTelefono(d.phone || d.whatsapp).forEach((tel) =>
-    consultas.push(usuarios.where('phone', '==', tel).limit(1).get()),
-  );
+  const telefonos = [...variantesTelefono(d.phone), ...variantesTelefono(d.whatsapp)];
+  const consultas = [
+    buscarEn('Usuarios', 'email', [correo], 1),
+    buscarEn('Usuarios', 'phone', telefonos, 1),
+  ].filter(Boolean);
   if (!consultas.length) return false;
   const resultados = await Promise.all(consultas);
   return resultados.some((snap) => snap.size > 0);
@@ -200,17 +220,23 @@ const revisarRegistrosIncompletos = async () => {
     await Promise.all(viejos.docs.map((d) => d.ref.delete()));
     resumen.borrados = viejos.size;
 
-    // Quien ya tiene cuenta (p. ej. se registró como conductor) sale de la lista.
-    const todos = await db.collection(COLECCION).limit(200).get();
-    for (const doc of todos.docs) {
-      try {
-        if (await yaTieneCuenta(doc.data())) {
-          await doc.ref.delete();
-          resumen.yaRegistrados += 1;
-        }
-      } catch (error) {
-        console.error('registroIncompleto: no se pudo comprobar la cuenta:', error && error.message);
-      }
+    // Quien ya tiene cuenta (p. ej. se registró como conductor) sale de la
+    // lista. Se revisan todos: la colección es pequeña porque nada pasa de
+    // DIAS_RETENCION días.
+    const todos = await db.collection(COLECCION).get();
+    for (let i = 0; i < todos.docs.length; i += 10) {
+      await Promise.all(
+        todos.docs.slice(i, i + 10).map(async (doc) => {
+          try {
+            if (await yaTieneCuenta(doc.data())) {
+              await doc.ref.delete();
+              resumen.yaRegistrados += 1;
+            }
+          } catch (error) {
+            console.error('registroIncompleto: no se pudo comprobar la cuenta:', error && error.message);
+          }
+        }),
+      );
     }
 
     if (!url) return resumen;
