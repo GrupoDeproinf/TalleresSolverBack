@@ -146,6 +146,33 @@ const marcarCompletado = async ({ email, phone }) => {
   }
 };
 
+/** Variantes con que puede estar guardado un teléfono venezolano en `Usuarios`. */
+const variantesTelefono = (v) => {
+  const digitos = String(v == null ? '' : v).replace(/\D/g, '');
+  if (digitos.length < 10) return [];
+  const local = digitos.slice(-10);
+  return [...new Set([digitos, `+${digitos}`, local, `0${local}`, `58${local}`, `+58${local}`])];
+};
+
+/**
+ * ¿La persona del borrador ya tiene cuenta (conductor o taller) con ese correo
+ * o teléfono? Pasa cuando empieza el registro de taller y termina
+ * registrándose como conductor: el borrador ya no tiene sentido y no hay que
+ * escribirle para que «termine» un taller.
+ */
+const yaTieneCuenta = async (d) => {
+  const usuarios = db.collection('Usuarios');
+  const consultas = [];
+  const correo = texto(d.email).toLowerCase();
+  if (correo) consultas.push(usuarios.where('email', '==', correo).limit(1).get());
+  variantesTelefono(d.phone || d.whatsapp).forEach((tel) =>
+    consultas.push(usuarios.where('phone', '==', tel).limit(1).get()),
+  );
+  if (!consultas.length) return false;
+  const resultados = await Promise.all(consultas);
+  return resultados.some((snap) => snap.size > 0);
+};
+
 const aFecha = (v) => (v && typeof v.toDate === 'function' ? v.toDate() : v instanceof Date ? v : null);
 
 // Formato acordado con iaolivia. Obligatorios: telefono y campos_faltantes.
@@ -161,7 +188,7 @@ const cuerpoAviso = (id, d) => ({
 const revisarRegistrosIncompletos = async () => {
   const url = webhookUrl();
   const ahora = Date.now();
-  const resumen = { avisados: 0, fallidos: 0, borrados: 0, activo: Boolean(url) };
+  const resumen = { avisados: 0, fallidos: 0, borrados: 0, yaRegistrados: 0, activo: Boolean(url) };
 
   try {
     // Limpieza: nada se conserva más de DIAS_RETENCION días.
@@ -172,6 +199,19 @@ const revisarRegistrosIncompletos = async () => {
       .get();
     await Promise.all(viejos.docs.map((d) => d.ref.delete()));
     resumen.borrados = viejos.size;
+
+    // Quien ya tiene cuenta (p. ej. se registró como conductor) sale de la lista.
+    const todos = await db.collection(COLECCION).limit(200).get();
+    for (const doc of todos.docs) {
+      try {
+        if (await yaTieneCuenta(doc.data())) {
+          await doc.ref.delete();
+          resumen.yaRegistrados += 1;
+        }
+      } catch (error) {
+        console.error('registroIncompleto: no se pudo comprobar la cuenta:', error && error.message);
+      }
+    }
 
     if (!url) return resumen;
 
@@ -217,4 +257,6 @@ module.exports = {
   revisarRegistrosIncompletos,
   cuerpoAviso,
   camposParaWebhook,
+  variantesTelefono,
+  yaTieneCuenta,
 };

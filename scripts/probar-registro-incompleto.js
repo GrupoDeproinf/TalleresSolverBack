@@ -4,7 +4,11 @@ const http = require('http');
 const path = require('path');
 
 // ── Firestore en memoria (solo lo que usa el servicio) ──────────────────────
-const store = new Map();
+const colecciones = new Map();
+const deColeccion = (n) => { if (!colecciones.has(n)) colecciones.set(n, new Map()); return colecciones.get(n); };
+const store = deColeccion('RegistrosIncompletos');
+const usuarios = deColeccion('Usuarios');
+const hacerColeccion = (store) => {
 const snapDoc = (id) => ({ id, exists: store.has(id), data: () => store.get(id), ref: refDoc(id) });
 const refDoc = (id) => ({
   id,
@@ -26,7 +30,9 @@ const consulta = (filtros = [], lim = Infinity) => ({
     return { docs, size: docs.length, forEach: (f) => docs.forEach(f) };
   },
 });
-const db = { collection: () => ({ doc: refDoc, ...consulta() }) };
+return { doc: refDoc, ...consulta() };
+};
+const db = { collection: (n) => hacerColeccion(deColeccion(n)) };
 require.cache[path.resolve(__dirname, '../src/firebase.js')] = { id: 'firebase', filename: 'firebase', loaded: true, exports: { db } };
 
 const R = require('../src/services/registroIncompleto');
@@ -93,6 +99,21 @@ const ok = (cond, texto) => { console.log(`${cond ? '✔' : '✘ FALLO'}  ${text
   store.get('borrador-taller-0004').actualizadoEn = new Date(Date.now() - 90 * 60000);
   s = await R.revisarRegistrosIncompletos();
   ok(s.fallidos === 1 && store.get('borrador-taller-0004').avisado === false && store.get('borrador-taller-0004').intentos === 1, 'si el webhook falla, queda pendiente y cuenta el intento');
+
+  // Quien empezó el registro de taller y terminó como conductor sale de la lista.
+  process.env.REGISTRO_INCOMPLETO_WEBHOOK_URL = url;
+  store.clear();
+  usuarios.set('u-correo', { email: 'conductor@correo.com', phone: '+584121234567', typeUser: 'Cliente' });
+  usuarios.set('u-telefono', { email: 'otro@x.com', phone: '04146602781', typeUser: 'Cliente' });
+  await R.guardarProgreso({ body: { borradorId: 'borrador-taller-0005', paso: 2, email: 'Conductor@Correo.com', phone: '+584125550000' } }, res());
+  await R.guardarProgreso({ body: { borradorId: 'borrador-taller-0006', paso: 2, phone: '+58 414 660 2781' } }, res());
+  await R.guardarProgreso({ body: { borradorId: 'borrador-taller-0007', paso: 2, phone: '+584247770000' } }, res());
+  ['borrador-taller-0005', 'borrador-taller-0006', 'borrador-taller-0007'].forEach((id) => { store.get(id).actualizadoEn = new Date(Date.now() - 90 * 60000); });
+  const antes = recibidos.length;
+  s = await R.revisarRegistrosIncompletos();
+  ok(s.yaRegistrados === 2 && !store.has('borrador-taller-0005') && !store.has('borrador-taller-0006'), 'borra los borradores de quien ya tiene cuenta (por correo o por teléfono)');
+  ok(store.has('borrador-taller-0007') && s.avisados === 1 && recibidos.length === antes + 1 && recibidos[recibidos.length - 1].body.telefono === '+584247770000', 'solo avisa a quien de verdad no terminó');
+  ok(R.variantesTelefono('+58 414 660 2781').includes('04146602781') && R.variantesTelefono('0414-6602781').includes('+584146602781'), 'reconoce el mismo teléfono escrito de distintas formas');
 
   console.log('\nEjemplo del aviso que recibe el webhook:\n' + JSON.stringify(a.body, null, 2));
   server.close();
