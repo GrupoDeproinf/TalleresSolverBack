@@ -6,8 +6,8 @@ const path = require('path');
 
 const datos = {
   Usuarios: {
-    activo: { uid: 'activo', typeUser: 'Taller', status: 'Aprobado' },
-    espera: { uid: 'espera', typeUser: 'Taller', status: 'En espera por aprobación' },
+    activo: { uid: 'activo', typeUser: 'Taller', status: 'Aprobado', estado: 'Zulia' },
+    espera: { uid: 'espera', typeUser: 'Taller', status: 'En espera por aprobación', estado: 'Miranda' },
     baja: { uid: 'baja', typeUser: 'Taller', status: 'Eliminado' },
     baja2: { uid: 'baja2', typeUser: 'Taller', status: ' eliminado ' },
     raro: { uid: 'raro', typeUser: ' taller ', status: 'Aprobado' },
@@ -63,6 +63,18 @@ const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!
 
   const porAtender = await llamar(getTalleres, { body: {} });
   ok(porAtender.d.map((u) => u.uid).join() === 'espera', 'sin todos: sigue igual (solo por atender)');
+
+  // Certificador sin estado asignado: no es un error, llega todo.
+  for (const vacio of [null, '', '  ', []]) {
+    const r = await llamar(getTalleres, { body: { estado: vacio, todos: true } });
+    ok(r.status === 200 && Array.isArray(r.d) && r.d.length === 2, `estado ${JSON.stringify(vacio)}: 200 con la lista completa`);
+  }
+  const deMiranda = await llamar(getTalleres, { body: { estado: 'Miranda', todos: true } });
+  ok(deMiranda.status === 200 && deMiranda.d.map((u) => u.uid).join() === 'espera', 'con estado: solo los de ese estado');
+  const variosEstados = await llamar(getTalleres, { body: { estado: ['Miranda', 'Zulia'], todos: true } });
+  ok(variosEstados.d.map((u) => u.uid).sort().join() === 'activo,espera', 'con varios estados: los de cualquiera de ellos');
+  const malo = await llamar(getTalleres, { body: { estado: 7, todos: true } });
+  ok(malo.status === 400, 'estado con un tipo inválido: sigue siendo 400');
 
   const conductor = await llamar(getServicesContact, { body: {}, sesion: { uid: 'conductor', rol: 'Cliente' } });
   const cs = conductor.d.map((c) => c.id).sort();

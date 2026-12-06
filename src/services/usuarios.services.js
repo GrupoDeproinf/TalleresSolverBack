@@ -2254,7 +2254,16 @@ const esTallerEliminado = (usuario) =>
 const getTalleres = async (req, res) => {
   try {
 
-    const { estado, todos } = req.body;
+    const { todos } = req.body;
+    // Un certificador sin estado asignado manda `estado: null` (o "" o []).
+    // Eso no es un error: se trata igual que no mandar el filtro. Antes
+    // respondía 400 y la app lo mostraba como «Revisa tu conexión».
+    const crudo = req.body.estado;
+    const sinEstado =
+      crudo == null ||
+      (typeof crudo === "string" && crudo.trim() === "") ||
+      (Array.isArray(crudo) && crudo.length === 0);
+    const estado = sinEstado ? undefined : crudo;
 
     // Por defecto solo los negocios por atender (lo que esperan las versiones
     // anteriores de la app). Con `todos: true` (certificador, 1.4.9+) llegan
@@ -2286,9 +2295,6 @@ const getTalleres = async (req, res) => {
 
     // Filtrar en memoria según el estado
     if (Array.isArray(estado)) {
-      if (estado.length === 0) {
-        return res.status(400).send("El array de estados está vacío.");
-      }
       // Filtrar los usuarios cuyo estado esté en el array
       usuarios = usuarios.filter(usuario => estado.includes(usuario.estado));
     } else if (typeof estado === "string") {
