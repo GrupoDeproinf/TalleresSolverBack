@@ -9,11 +9,17 @@
 // regla queda igual para la API, el panel y la app (que muestra la vigencia
 // que lee del plan), sin desplegar nada.
 //
-// POR DEFECTO NO ESCRIBE NADA: muestra qué haría. Solo escribe con --aplicar.
+// LA REGLA VIGENTE SON 5 DÍAS GRATIS DESDE LA APROBACIÓN. El 7 dic 2026 se
+// probó con 90 y se volvió a 5 el mismo día. Cambiar esa cifra es una decisión
+// de Albert: no se ejecuta con --aplicar sin que él lo haya pedido.
+//
+// POR DEFECTO NO ESCRIBE NADA: muestra qué haría. Solo escribe con --aplicar,
+// y entonces hay que repetir el nombre del proyecto de Firebase que la
+// simulación muestra en su primera línea, para no escribir en otro por error.
 //
 //   cd /var/www/html/TalleresSolverBack
-//   node scripts/vigencia-plan-gratis.js --dias=90             (simulación)
-//   node scripts/vigencia-plan-gratis.js --dias=90 --aplicar   (escribe)
+//   node scripts/vigencia-plan-gratis.js --dias=N                                  (simulación)
+//   node scripts/vigencia-plan-gratis.js --dias=N --aplicar --proyecto=<proyecto>  (escribe)
 //
 // Qué toca, y nada más:
 //   · Planes/{plan gratis}.vigencia
@@ -69,6 +75,17 @@ const main = async () => {
   const proyecto = (admin.app().options.credential && admin.app().options.credential.projectId)
     || admin.app().options.projectId || '(desconocido)';
   console.log('Proyecto de Firebase:', proyecto);
+  if (aplicar) {
+    const argP = process.argv.find((a) => a.startsWith('--proyecto='));
+    const confirmado = argP ? argP.slice('--proyecto='.length).trim() : '';
+    if (!confirmado || proyecto === '(desconocido)' || confirmado !== proyecto) {
+      console.error(`Para escribir hay que confirmar el proyecto: añade --proyecto=${proyecto === '(desconocido)' ? '<proyecto>' : proyecto}`
+        + (proyecto === '(desconocido)' ? ' (no se pudo saber a qué proyecto está conectado; no se escribe).' : '.')
+        + ' No se hizo nada.');
+      process.exitCode = 1;
+      return;
+    }
+  }
   console.log(aplicar ? 'MODO: APLICAR (se escribirá)' : 'MODO: SIMULACIÓN (no se escribe nada)');
   console.log('');
 
@@ -108,7 +125,8 @@ const main = async () => {
 
   if (!aplicar) {
     console.log('');
-    console.log('Simulación terminada. Para escribir, repite el mismo comando añadiendo --aplicar');
+    console.log(`Simulación terminada. Para escribir, repite el mismo comando añadiendo --aplicar --proyecto=${proyecto}`);
+    console.log('Recuerda: cambiar los días del plan GRATIS requiere una decisión de Albert.');
     return;
   }
 
