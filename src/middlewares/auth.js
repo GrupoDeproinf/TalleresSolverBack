@@ -243,6 +243,9 @@ const reglaSendNotification = (req, sesion) => {
   return null;
 };
 
+// Datos de otro usuario que nunca deben salir a terceros.
+const CAMPOS_PRIVADOS = ['token', 'password', 'fcmToken', 'certificador_key', 'idToken'];
+
 // ── Middleware ──────────────────────────────────────────────────────────────
 const motivoBloqueo = async (regla, req, sesion) => {
   if (regla === P) return null;
@@ -265,6 +268,30 @@ const motivoBloqueo = async (regla, req, sesion) => {
   return null;
 };
 
+const CLAVES_PRIVADAS = new Set(CAMPOS_PRIVADOS);
+/** Copia del cuerpo sin los campos privados, a cualquier profundidad. Pura. */
+const quitarCamposPrivados = (cuerpo) => {
+  if (!cuerpo || typeof cuerpo !== 'object') return cuerpo;
+  // Mismo resultado que daría res.json, menos las claves privadas.
+  return JSON.parse(JSON.stringify(cuerpo), (clave, valor) => (CLAVES_PRIVADAS.has(clave) ? undefined : valor));
+};
+/** Hace que res.json / res.send(objeto) respondan sin campos privados. */
+const sinCamposPrivadosEnRespuesta = (res) => {
+  const original = res.json.bind(res);
+  res.json = (cuerpo) => {
+    let limpio = cuerpo;
+    try {
+      limpio = quitarCamposPrivados(cuerpo);
+    } catch (e) {
+      // Si no se puede limpiar, no se entrega el cuerpo.
+      console.warn('[auth] no se pudo limpiar la respuesta:', e.message);
+      limpio = { message: 'No se pudo completar la solicitud.' };
+      res.status(500);
+    }
+    return original(limpio);
+  };
+};
+
 const autenticacion = async (req, res, next) => {
   if (MODO === 'off' || req.method === 'OPTIONS') return next();
   const ruta = (req.baseUrl + req.path).replace(/^\/api/, '').replace(/\/$/, '');
@@ -279,12 +306,13 @@ const autenticacion = async (req, res, next) => {
       .json({ message: sesion ? 'No tienes permiso para esta acción.' : 'Tu sesión venció. Inicia sesión de nuevo.', codigo: sesion ? 'SIN_PERMISO' : 'SIN_SESION' });
   }
   // report: se deja pasar y se registra para revisar antes de activar enforce.
+  // Pero lo que en enforce se bloquearía no se lleva datos privados de otros
+  // (tokens de notificaciones, contraseñas): se quitan de la respuesta.
+  sinCamposPrivadosEnRespuesta(res);
   console.warn(`[auth:report] ${req.method} ${ruta} → ${motivo}${sesion ? ` (uid ${sesion.uid}, ${sesion.rol})` : ' (sin sesión)'} ua="${String(req.headers['user-agent'] || '').slice(0, 60)}"`);
   return next();
 };
 
-// Datos de otro usuario que nunca deben salir a terceros.
-const CAMPOS_PRIVADOS = ['token', 'password', 'fcmToken', 'certificador_key', 'idToken'];
 const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
   if (!usuario || typeof usuario !== 'object') return usuario;
   if (sesion && (esStaff(sesion) || sesion.uid === uidDueno)) return usuario;
@@ -293,4 +321,4 @@ const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
   return copia;
 };
 
-module.exports = { autenticacion, limpiarUsuarioPublico, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS };
+module.exports = { autenticacion, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS };
