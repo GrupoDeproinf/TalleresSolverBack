@@ -2254,7 +2254,28 @@ const esTallerEliminado = (usuario) =>
 const getTalleres = async (req, res) => {
   try {
 
-    const { estado, todos } = req.body;
+    const { todos } = req.body;
+    // El filtro de estado se valida antes de consultar. Un certificador sin
+    // estado asignado manda `estado: null` (o "" o []): no es un error, pero
+    // tampoco le abre los talleres de todo el país; recibe una lista vacía.
+    // Antes respondía 400 y la app lo mostraba como «Revisa tu conexión».
+    // Si el campo no llega (panel, versiones antiguas), no se filtra.
+    const crudo = req.body.estado;
+    let estado;
+    if (crudo === undefined) {
+      estado = undefined;
+    } else if (crudo === null || typeof crudo === "string") {
+      estado = String(crudo || "").trim();
+      if (!estado) return res.send([]);
+    } else if (Array.isArray(crudo)) {
+      if (!crudo.every((e) => typeof e === "string")) {
+        return res.status(400).send("El parámetro 'estado' debe ser un string o un array de strings.");
+      }
+      estado = crudo.map((e) => e.trim()).filter(Boolean);
+      if (estado.length === 0) return res.send([]);
+    } else {
+      return res.status(400).send("El parámetro 'estado' debe ser un string o un array de strings.");
+    }
 
     // Por defecto solo los negocios por atender (lo que esperan las versiones
     // anteriores de la app). Con `todos: true` (certificador, 1.4.9+) llegan
@@ -2286,16 +2307,11 @@ const getTalleres = async (req, res) => {
 
     // Filtrar en memoria según el estado
     if (Array.isArray(estado)) {
-      if (estado.length === 0) {
-        return res.status(400).send("El array de estados está vacío.");
-      }
       // Filtrar los usuarios cuyo estado esté en el array
       usuarios = usuarios.filter(usuario => estado.includes(usuario.estado));
     } else if (typeof estado === "string") {
       // Filtrar los usuarios con ese estado específico
       usuarios = usuarios.filter(usuario => usuario.estado === estado);
-    } else if (estado !== undefined) {
-      return res.status(400).send("El parámetro 'estado' debe ser un string o un array de strings.");
     }
 
     res.send(usuarios);

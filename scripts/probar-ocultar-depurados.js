@@ -6,8 +6,8 @@ const path = require('path');
 
 const datos = {
   Usuarios: {
-    activo: { uid: 'activo', typeUser: 'Taller', status: 'Aprobado' },
-    espera: { uid: 'espera', typeUser: 'Taller', status: 'En espera por aprobación' },
+    activo: { uid: 'activo', typeUser: 'Taller', status: 'Aprobado', estado: 'Zulia' },
+    espera: { uid: 'espera', typeUser: 'Taller', status: 'En espera por aprobación', estado: 'Miranda' },
     baja: { uid: 'baja', typeUser: 'Taller', status: 'Eliminado' },
     baja2: { uid: 'baja2', typeUser: 'Taller', status: ' eliminado ' },
     raro: { uid: 'raro', typeUser: ' taller ', status: 'Aprobado' },
@@ -63,6 +63,33 @@ const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!
 
   const porAtender = await llamar(getTalleres, { body: {} });
   ok(porAtender.d.map((u) => u.uid).join() === 'espera', 'sin todos: sigue igual (solo por atender)');
+
+  // Certificador sin estado asignado: no es un error (antes 400), pero
+  // tampoco ve los talleres de todo el país: lista vacía. Con y sin `todos`.
+  for (const vacio of [null, '', '  ', [], [' ', '']]) {
+    for (const todosFlag of [true, undefined]) {
+      const r = await llamar(getTalleres, { body: { estado: vacio, todos: todosFlag } });
+      ok(r.status === 200 && Array.isArray(r.d) && r.d.length === 0, `estado ${JSON.stringify(vacio)}${todosFlag ? ' con todos' : ''}: 200 y lista vacía`);
+    }
+  }
+  const deMiranda = await llamar(getTalleres, { body: { estado: 'Miranda', todos: true } });
+  ok(deMiranda.status === 200 && deMiranda.d.map((u) => u.uid).join() === 'espera', 'con estado: solo los de ese estado');
+  const conEspacios = await llamar(getTalleres, { body: { estado: ' Miranda ', todos: true } });
+  ok(conEspacios.d.map((u) => u.uid).join() === 'espera', 'estado con espacios alrededor: se recorta');
+  const variosEstados = await llamar(getTalleres, { body: { estado: ['Miranda', ' Zulia ', ''], todos: true } });
+  ok(variosEstados.d.map((u) => u.uid).sort().join() === 'activo,espera', 'con varios estados: los de cualquiera de ellos');
+  const soloZulia = await llamar(getTalleres, { body: { estado: 'Zulia' } });
+  ok(soloZulia.status === 200 && soloZulia.d.length === 0, 'sin todos y con estado: solo por atender de ese estado');
+  for (const malo of [7, { a: 1 }, ['Miranda', 7], true]) {
+    const r = await llamar(getTalleres, { body: { estado: malo, todos: true } });
+    ok(r.status === 400, `estado ${JSON.stringify(malo)}: 400`);
+  }
+  // El tipo inválido se rechaza aunque la consulta base no traiga nada.
+  const respaldo = datos.Usuarios;
+  datos.Usuarios = {};
+  const maloVacio = await llamar(getTalleres, { body: { estado: 7, todos: true } });
+  ok(maloVacio.status === 400, 'estado inválido con la base vacía: 400 igualmente');
+  datos.Usuarios = respaldo;
 
   const conductor = await llamar(getServicesContact, { body: {}, sesion: { uid: 'conductor', rol: 'Cliente' } });
   const cs = conductor.d.map((c) => c.id).sort();
