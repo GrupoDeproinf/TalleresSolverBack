@@ -144,8 +144,15 @@ const REGLA_POR_DEFECTO = AUTH;
 // sin esperar a pasar todo a enforce.
 //  - getTalleres: sin sesión devolvía correo, teléfono y RIF de cada negocio.
 //    Solo la usa la app del certificador, que manda sesión verificable.
+//  - actualizarStatusUsuario: aprueba o rechaza un negocio (y al aprobar
+//    arranca su plan y publica sus servicios). Sin esto, cualquiera que
+//    conociera la dirección podía hacerlo sin sesión. Solo la usa la app del
+//    certificador; el panel escribe la decisión directamente en Firestore.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
-const RUTAS_SIEMPRE_ENFORCE = new Set(['/usuarios/getTalleres']);
+const RUTAS_SIEMPRE_ENFORCE = new Set([
+  '/usuarios/getTalleres',
+  '/usuarios/actualizarStatusUsuario',
+]);
 
 // Personal de Solvers: aprueban talleres y validan pagos.
 const STAFF = ['Admin', 'Certificador'];
