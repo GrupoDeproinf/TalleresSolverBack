@@ -925,15 +925,63 @@ const validateEmail = async (req, res) => {
 
 /* ─── Aviso push al taller cuando un conductor lo contacta ─────────────────
  * Reemplaza el sendNotification con token desde la app: el token del taller
- * ya no sale del servidor. Requiere sesión (middlewares/auth.js). */
+ * ya no sale del servidor. Requiere sesión (middlewares/auth.js).
+ *
+ * Para que nadie pueda llenar de avisos a un taller: la misma persona avisa
+ * al mismo taller una vez cada 10 minutos, y un taller recibe como mucho 20
+ * avisos de contacto por hora entre todos. Pasado el límite se responde bien
+ * (la app ya abrió WhatsApp) pero no sale otro aviso. Los contadores viven en
+ * memoria: la API corre en un solo proceso. */
+const CONTACTO_MISMA_PERSONA_MS = 10 * 60 * 1000;
+const CONTACTO_TALLER_MS = 60 * 60 * 1000;
+const CONTACTO_TALLER_MAX = 20;
+const contactoPorPar = new Map(); // "quien|taller" → último aviso (ms)
+const contactoPorTaller = new Map(); // taller → [ms de cada aviso de la última hora]
+
+/** true si este aviso se puede mandar (y lo apunta). `ahora` en ms. */
+const contactoPermitido = (quien, taller, ahora = Date.now()) => {
+  const par = `${quien}|${taller}`;
+  const ultimo = contactoPorPar.get(par);
+  if (ultimo != null && ahora - ultimo < CONTACTO_MISMA_PERSONA_MS) return false;
+  const recientes = (contactoPorTaller.get(taller) || []).filter((t) => ahora - t < CONTACTO_TALLER_MS);
+  if (recientes.length >= CONTACTO_TALLER_MAX) {
+    contactoPorTaller.set(taller, recientes);
+    return false;
+  }
+  recientes.push(ahora);
+  contactoPorTaller.set(taller, recientes);
+  contactoPorPar.set(par, ahora);
+  // Limpieza: los mapas no crecen sin fin.
+  if (contactoPorPar.size > 5000) {
+    for (const [k, t] of contactoPorPar) if (ahora - t >= CONTACTO_MISMA_PERSONA_MS) contactoPorPar.delete(k);
+  }
+  return true;
+};
+const reiniciarLimiteContacto = () => { contactoPorPar.clear(); contactoPorTaller.clear(); };
+
 async function notificarContactoTaller(req, res) {
   try {
     const { uid_taller, nombre_servicio } = req.body || {};
-    if (!uid_taller) return res.status(400).json({ error: "uid_taller es obligatorio." });
-    const d = await db.collection("Usuarios").doc(String(uid_taller)).get();
-    const token = d.exists ? d.data()?.token : null;
+    if (!uid_taller || typeof uid_taller !== "string") return res.status(400).json({ error: "uid_taller es obligatorio." });
+    const taller = uid_taller.trim();
+    const d = await db.collection("Usuarios").doc(taller).get();
+    const ficha = d.exists ? d.data() || {} : {};
+    const token = ficha.typeUser === "Taller" ? ficha.token : null;
     if (!token) return res.status(200).json({ enviado: false });
-    const servicio = String(nombre_servicio || "").slice(0, 80);
+    const quien = (req.sesion && (req.sesion.uidAuth || req.sesion.uid)) || "sin-sesion";
+    if (!contactoPermitido(quien, taller)) return res.status(200).json({ enviado: false, limitado: true });
+    // El nombre del servicio solo se usa si de verdad es un servicio de ese
+    // taller: así no se puede escribir un texto cualquiera en el aviso.
+    let servicio = "";
+    const pedido = typeof nombre_servicio === "string" ? nombre_servicio.trim().slice(0, 80) : "";
+    if (pedido) {
+      try {
+        const s = await db.collection("Servicios").where("uid_taller", "==", taller).where("nombre_servicio", "==", pedido).limit(1).get();
+        if (!s.empty) servicio = pedido;
+      } catch (e) {
+        servicio = "";
+      }
+    }
     await admin.messaging().send({
       token,
       notification: {
@@ -953,6 +1001,8 @@ async function notificarContactoTaller(req, res) {
 
 module.exports = {
   notificarContactoTaller,
+  contactoPermitido,
+  reiniciarLimiteContacto,
   getSubscriptionsById,
   getServicios,
   getServicesCategories,
