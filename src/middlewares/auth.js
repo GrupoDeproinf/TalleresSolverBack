@@ -95,8 +95,7 @@ const POLITICA = {
   '/usuarios/saveOrUpdateService': owner('uid_taller'),
   '/usuarios/deleteService': owner('uid_taller'),
   '/usuarios/getNotificaciones': AUTH,
-  // Push: con `uid_destino` el servidor busca el token (lo normal). Mandar un
-  // `token` crudo queda solo para administradores (ver reglaSendNotification).
+  // Push del personal a un taller (ver reglaSendNotification).
   '/usuarios/sendNotification': { custom: 'sendNotification' },
   '/usuarios/notificarCertificadores': AUTH,
 
@@ -180,6 +179,10 @@ const REGLA_POR_DEFECTO = AUTH;
 //    2 al 8 dic 2026: ninguna app las llamó sin sesión. Las apps anteriores
 //    al 28 sep 2026 no mandan sesión: desde ellas ya no se puede guardar;
 //    hay que actualizar. La app actual, ante un 401, pide entrar de nuevo.
+//  - sendNotification: mandaba cualquier texto a cualquier usuario. Solo el
+//    personal, con textos fijos (services/avisosPersonal.js).
+//  - notificarContactoTaller: avisa a un taller de que alguien lo contactó
+//    (texto fijo). Sin sesión cualquiera podía repetirlo sin límite.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
 const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/getTalleres',
@@ -211,6 +214,9 @@ const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/updatePropuesta',
   '/home/addCommentToService',
   '/home/addCommentToTaller',
+  // Notificaciones.
+  '/usuarios/sendNotification',
+  '/home/notificarContactoTaller',
 ]);
 
 // Personal de Solvers: aprueban talleres y validan pagos.
@@ -310,11 +316,21 @@ const reglaAsociarPlan = async (req, sesion) => {
   }
 };
 
-const reglaSendNotification = (req, sesion) => {
+// Solo el personal manda avisos push. Para esta ruta cuenta como personal
+// todo el que entra al panel: Admin, Certificador, Soporte y la lista
+// Personal/{uid de Auth} (cuentas antiguas; la mantiene
+// scripts/registrar-personal.js). El texto del aviso lo pone el servidor
+// (services/avisosPersonal.js).
+const reglaSendNotification = async (req, sesion) => {
   if (!sesion) return 'Requiere sesión';
-  if (esStaff(sesion)) return null;
-  if (req.body?.token && !req.body?.uid_destino) return 'Usa uid_destino en lugar del token';
-  return null;
+  if (esStaff(sesion) || sesion.rol === 'Soporte') return null;
+  try {
+    const p = await db.collection('Personal').doc(String(sesion.uidAuth)).get();
+    if (p.exists && (p.data() || {}).activo === true) return null;
+  } catch (e) {
+    console.warn('[auth] no se pudo leer la lista de personal:', e.message);
+  }
+  return 'Solo personal de Solvers';
 };
 
 // Datos de otro usuario que nunca deben salir a terceros.

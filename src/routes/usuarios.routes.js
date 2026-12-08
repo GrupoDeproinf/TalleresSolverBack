@@ -102,7 +102,8 @@ router.post('/AsociarPlan', Usuarios.AsociarPlan);
 router.post('/updateScheduleDate', Usuarios.updateScheduleDate); 
 
 router.post('/notificarCertificadores', Usuarios.notificarCertificadores);
-router.post('/sendNotification', Usuarios.sendNotification); 
+// Avisos del personal a un taller: textos fijos (services/avisosPersonal.js).
+router.post('/sendNotification', require('../services/avisosPersonal').enviarAvisoDePersonal); 
 
 router.post('/UpdateUsuariosAll', Usuarios.UpdateUsuariosAll); 
 
