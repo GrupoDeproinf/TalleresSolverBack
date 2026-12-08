@@ -43,8 +43,9 @@ const U = require('../src/services/usuarios.services');
 
 const app = express();
 app.use(express.json());
+// Montado igual que en src/app.js: el control va sobre /api, antes de las rutas.
+app.use('/api', autenticacion);
 const r = express.Router();
-r.use(autenticacion);
 r.post('/getTalleres', U.getTalleres);
 // Una ruta solo para personal que NO está en la lista de bloqueo fijo: se
 // elige de la política para que la prueba no dependa de un nombre concreto.
