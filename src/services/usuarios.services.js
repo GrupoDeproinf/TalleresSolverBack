@@ -3822,6 +3822,9 @@ const saveSolicitud = async (req, res) => {
     const RADIO_KM_NOTIFICACION = 10;
     let talleresCercanos;
     let talleresParaNotificar;
+    // Para la traza del envío (ver trazaSolicitud.js).
+    let enCategoria = null;
+    let enRadio = null;
 
     if (idTallerDirigido) {
       const tallerSnap = await db.collection("Usuarios").doc(idTallerDirigido).get();
@@ -3854,6 +3857,14 @@ const saveSolicitud = async (req, res) => {
         }
       }
 
+      const sinElSolicitante = talleresUnidos.filter(
+        (t) => !uidSolicitante || String(t.uid_taller) !== uidSolicitante
+      );
+      enCategoria = sinElSolicitante.length;
+      enRadio = filterTalleresCercanos(
+        sinElSolicitante, userLat, userLng, RADIO_KM_NOTIFICACION, Infinity
+      ).length;
+
       talleresCercanos = filterTalleresCercanos(
         talleresUnidos,
         userLat,
@@ -3873,27 +3884,42 @@ const saveSolicitud = async (req, res) => {
       );
     }
 
-    const talleresConToken = talleresParaNotificar.filter(
-      (t) => t.token && typeof t.token === "string" && t.token.trim() !== ""
-    );
-    await Promise.allSettled(
-      talleresConToken.map((taller) => {
-        const reqNotif = {
-          body: {
+    const { armarTraza, guardarTraza, tieneToken } = require("./trazaSolicitud");
+    const talleresConToken = talleresParaNotificar.filter(tieneToken);
+    // Mismo aviso de siempre; ahora se anota qué respondió Firebase a cada uno.
+    const resultadosAviso = await Promise.all(
+      talleresConToken.map(async (taller) => {
+        try {
+          await admin.messaging().send({
+            notification: {
+              title: "¡Nueva oportunidad!",
+              body: "Un cliente cerca de ti necesita un servicio. Revisa los detalles y envía tu propuesta ahora.",
+            },
+            data: { secretCode: "NuevaSolicitud" },
             token: taller.token,
-            title: "¡Nueva oportunidad!",
-            body: "Un cliente cerca de ti necesita un servicio. Revisa los detalles y envía tu propuesta ahora.",
-            secretCode: "NuevaSolicitud",
-          },
-        };
-        const resNotif = {
-          status: () => ({
-            send: () => { },
-          }),
-        };
-        return sendNotification(reqNotif, resNotif);
+          });
+          return { uid: taller.uid_taller, aceptado: true };
+        } catch (error) {
+          console.error("Aviso de solicitud no enviado:", taller.uid_taller, error?.code || error?.message);
+          return { uid: taller.uid_taller, aceptado: false, codigo: error?.code || "desconocido" };
+        }
       })
     );
+    // La traza es de mejor esfuerzo: si falla, la solicitud sigue adelante.
+    try {
+      await guardarTraza(db, solicitudId, armarTraza({
+        tipo: idTallerDirigido ? "directa" : "abierta",
+        conUbicacion: Number.isFinite(userLat) && Number.isFinite(userLng),
+        radioKm: idTallerDirigido ? null : RADIO_KM_NOTIFICACION,
+        enCategoria,
+        enRadio,
+        candidatos: talleresParaNotificar,
+        resultados: resultadosAviso,
+        fecha: admin.firestore.Timestamp.now(),
+      }));
+    } catch (e) {
+      console.warn("[traza] no se pudo armar la traza de la solicitud", solicitudId, e?.message);
+    }
 
     const imageUrls = [];
     if (Array.isArray(fotos) && fotos.length > 0) {
