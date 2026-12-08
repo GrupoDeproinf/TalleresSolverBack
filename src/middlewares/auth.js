@@ -166,6 +166,13 @@ const REGLA_POR_DEFECTO = AUTH;
 //  - deleteService: borra un servicio. No la usan ni la app ni el panel. El
 //    control fino (que el servicio sea de ese taller) también bloquea aquí
 //    aunque el modo sea report: ver debeBloquear.
+//  - savePropuesta: crea un presupuesto. Exige sesión; el manejador además
+//    comprueba que sea un taller y lo guarda a su nombre (antes se podía
+//    cotizar a nombre de otro negocio). Las apps anteriores al 28 sep 2026
+//    no mandan sesión: desde ellas ya no se puede cotizar.
+//  - notificarCertificadores: manda un aviso push a todos los certificadores.
+//    Sin sesión cualquiera podía mandárselo las veces que quisiera. Solo un
+//    taller o el personal.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
 const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/getTalleres',
@@ -175,6 +182,8 @@ const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/asociarCategoriasDesdeServicios',
   '/usuarios/ReportarPagoData',
   '/usuarios/deleteService',
+  '/usuarios/savePropuesta',
+  '/usuarios/notificarCertificadores',
 ]);
 
 // Personal de Solvers: aprueban talleres y validan pagos.
