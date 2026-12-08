@@ -9,7 +9,8 @@
 // (las versiones viejas de la app todavía no mandan sesión); en "enforce"
 // responden 403.
 
-const { esStaff, MODO } = require("../middlewares/auth");
+const auth = require("../middlewares/auth");
+const { esStaff } = auth;
 
 const idsDeSesion = (sesion) =>
   new Set([sesion?.uid, sesion?.uidAuth].filter((v) => typeof v === "string" && v));
@@ -22,12 +23,14 @@ const esTallerDe = (sesion, doc) =>
 
 /**
  * Devuelve true si la llamada debe cortarse (y ya respondió 403).
- * En modo report registra el motivo y deja seguir.
+ * En modo report registra el motivo y deja seguir, salvo en las rutas que se
+ * bloquean siempre (RUTAS_SIEMPRE_ENFORCE en middlewares/auth.js).
  */
 const negar = (req, res, motivo) => {
   const quien = req.sesion ? `uid ${req.sesion.uid}, ${req.sesion.rol}` : "sin sesión";
   const ruta = (req.baseUrl || "") + (req.path || "");
-  if (MODO === "enforce") {
+  // auth.debeBloquear: modo enforce, o una ruta cerrada siempre.
+  if (auth.debeBloquear(req)) {
     console.warn(`[permiso] ${ruta} → ${motivo} (${quien})`);
     res.status(403).json({ message: "No tienes permiso para esta acción.", codigo: "SIN_PERMISO" });
     return true;
