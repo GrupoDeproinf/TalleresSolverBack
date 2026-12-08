@@ -47,10 +47,12 @@ app.use(express.json());
 app.use('/api', autenticacion);
 const r = express.Router();
 r.post('/getTalleres', U.getTalleres);
-// Una ruta solo para personal que NO está en la lista de bloqueo fijo: se
-// elige de la política para que la prueba no dependa de un nombre concreto.
+// Una ruta con dueño que NO está en la lista de bloqueo fijo (sigue el modo
+// general): se elige de la política para no depender de un nombre concreto.
+// Con el cuerpo vacío la regla falla para quien no es personal («falta el
+// dueño»), igual que fallaría una ruta solo para personal.
 const { POLITICA, RUTAS_SIEMPRE_ENFORCE } = require('../src/middlewares/auth');
-const rutaAdminCompleta = Object.keys(POLITICA).find((k) => POLITICA[k] === 'admin' && k.startsWith('/usuarios/') && !RUTAS_SIEMPRE_ENFORCE.has(k));
+const rutaAdminCompleta = Object.keys(POLITICA).find((k) => POLITICA[k] && POLITICA[k].owner && k.startsWith('/usuarios/') && !RUTAS_SIEMPRE_ENFORCE.has(k));
 const RUTA_ADMIN = rutaAdminCompleta.replace('/usuarios', '');
 r.post(RUTA_ADMIN, (req, res) => res.send(Object.values(datos.Usuarios).filter((u) => u.typeUser === 'Taller')));
 r.post('/authenticateUser', (req, res) => res.json({ userData: { token: 'PROPIO' }, customToken: 'C' }));
@@ -101,7 +103,7 @@ const ENF = MODO === 'enforce';
   x = await llamar('/getTalleres', 'cert', {});
   ok(x.status === 200 && x.data.length === 1, 'certificador, solo pendientes: como antes', x.crudo);
 
-  console.log(`Otra ruta solo para personal (${RUTA_ADMIN}): sigue el modo general`);
+  console.log(`Otra ruta protegida (${RUTA_ADMIN}): sigue el modo general`);
   x = await llamar(RUTA_ADMIN, null, {});
   if (ENF) {
     ok(x.status === 401, 'sin sesión: 401', x);

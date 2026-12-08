@@ -133,12 +133,13 @@ const NEGADO = ENF ? 403 : 200;
   ok(r.status === 200 && !datos.Servicios.s2, 'cuenta antigua: borra su servicio con su uid de Auth', r);
   datos = nuevaBase();
   r = await L('/usuarios/deleteService', U.deleteService, 'taller-2', { id: 's1', uid_taller: 'taller-2' });
-  ok(r.status === NEGADO, `otro taller lo borra: ${NEGADO}`, r);
-  ok(!ENF || !!datos.Servicios.s1, 'el servicio ajeno sigue ahí', datos.Servicios);
+  // Borrar un servicio se bloquea siempre, también en report (ruta cerrada).
+  ok(r.status === 403, 'otro taller lo borra: 403 en cualquier modo', r);
+  ok(!!datos.Servicios.s1, 'el servicio ajeno sigue ahí', datos.Servicios);
   datos = nuevaBase();
   r = await L('/usuarios/deleteService', U.deleteService, 'taller-2', { id: 's1' });
-  ok(r.status === NEGADO, `sin uid_taller: ${NEGADO}`, r);
-  ok(!ENF || !!datos.Servicios.s1, 'el servicio sigue ahí', datos.Servicios);
+  ok(r.status === 403, 'sin uid_taller: 403 en cualquier modo', r);
+  ok(!!datos.Servicios.s1, 'el servicio sigue ahí', datos.Servicios);
   datos = nuevaBase();
   r = await L('/usuarios/deleteService', U.deleteService, 'taller-1', { id: 's1', uid_taller: 'taller-1' });
   ok(r.status === 200 && !datos.Servicios.s1, 'su taller lo borra', r);

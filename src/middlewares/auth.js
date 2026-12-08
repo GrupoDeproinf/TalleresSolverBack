@@ -132,7 +132,9 @@ const POLITICA = {
   '/citas/agendaTaller': AUTH,
   '/citas/actualizar': AUTH,
 
-  // /api/distance
+  // /api/distance: catálogo público de talleres aprobados cerca (la respuesta
+  // se limpia con limpiarUsuarioPublico).
+  '/distance/nearby': P,
   '/distance/getNearbyWithCategories': P,
 };
 
@@ -154,11 +156,25 @@ const REGLA_POR_DEFECTO = AUTH;
 //    versiones de la app anteriores al 28 sep 2026 no mandan sesión: desde
 //    ellas ya no se puede borrar la cuenta; hay que actualizar la app o
 //    pedirlo a soporte.
+//  - GetUsers: sin sesión devolvía TODOS los usuarios (correo, teléfono,
+//    cédula). No la usan ni la app ni el panel.
+//  - asociarCategoriasDesdeServicios: reescribe las categorías de los
+//    talleres. Es una herramienta de mantenimiento; nadie la llama.
+//  - ReportarPagoData: con el uid de cualquier taller le cambiaba el plan a
+//    «Por Aprobar» y le apagaba todos los servicios. Solo la usa la pantalla
+//    de pago del propio taller (app con sesión).
+//  - deleteService: borra un servicio. No la usan ni la app ni el panel. El
+//    control fino (que el servicio sea de ese taller) también bloquea aquí
+//    aunque el modo sea report: ver debeBloquear.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
 const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/getTalleres',
   '/usuarios/actualizarStatusUsuario',
   '/usuarios/deleteUserFromAuth',
+  '/usuarios/GetUsers',
+  '/usuarios/asociarCategoriasDesdeServicios',
+  '/usuarios/ReportarPagoData',
+  '/usuarios/deleteService',
 ]);
 
 // Personal de Solvers: aprueban talleres y validan pagos.
@@ -279,6 +295,9 @@ const motivoBloqueo = async (regla, req, sesion) => {
   if (regla && regla.owner) {
     const b = req.body || {};
     const valores = regla.owner.map(c => b[c]).filter(v => v != null && v !== '');
+    // Un uid siempre es texto. Una lista o un objeto podrían «parecer» el uid
+    // propio al compararlos y luego escribirse en otro sitio.
+    if (valores.some(v => typeof v !== 'string')) return `Dueño inválido (${regla.owner.join('/')})`;
     // SEC-04: sin el dato del dueño no se puede saber de quién es la cuenta,
     // así que se rechaza (antes se dejaba pasar). Todas las llamadas de la
     // app 1.4.13 lo mandan; en report solo queda en el registro.
@@ -315,12 +334,22 @@ const sinCamposPrivadosEnRespuesta = (res) => {
   };
 };
 
+// Express no distingue mayúsculas en las rutas (/getTalleres y /GETTALLERES
+// llegan al mismo sitio): la regla se busca igual, sin distinguirlas.
+const rutaDe = (req) => {
+  const pedida = ((req.baseUrl || '') + (req.path || '')).replace(/^\/api/, '').replace(/\/+$/, '');
+  return RUTA_CANONICA.get(pedida.toLowerCase()) || pedida;
+};
+/**
+ * ¿Una falta de permiso en esta llamada se bloquea (true) o solo se registra?
+ * Lo usan también los controles finos de los servicios (permisosSolicitud),
+ * para que una ruta de RUTAS_SIEMPRE_ENFORCE quede cerrada del todo.
+ */
+const debeBloquear = (req) => MODO === 'enforce' || (MODO !== 'off' && RUTAS_SIEMPRE_ENFORCE.has(rutaDe(req)));
+
 const autenticacion = async (req, res, next) => {
   if (MODO === 'off' || req.method === 'OPTIONS') return next();
-  const pedida = (req.baseUrl + req.path).replace(/^\/api/, '').replace(/\/+$/, '');
-  // Express no distingue mayúsculas en las rutas (/getTalleres y /GETTALLERES
-  // llegan al mismo sitio): la regla se busca igual, sin distinguirlas.
-  const ruta = RUTA_CANONICA.get(pedida.toLowerCase()) || pedida;
+  const ruta = rutaDe(req);
   const regla = Object.prototype.hasOwnProperty.call(POLITICA, ruta) ? POLITICA[ruta] : REGLA_POR_DEFECTO;
   const sesion = await leerSesion(req);
   req.sesion = sesion;
@@ -347,4 +376,4 @@ const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
   return copia;
 };
 
-module.exports = { autenticacion, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS, RUTAS_SIEMPRE_ENFORCE };
+module.exports = { autenticacion, debeBloquear, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS, RUTAS_SIEMPRE_ENFORCE };
