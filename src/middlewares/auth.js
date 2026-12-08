@@ -139,6 +139,14 @@ const POLITICA = {
 // Rutas nuevas sin regla: se tratan como AUTH (seguro por defecto).
 const REGLA_POR_DEFECTO = AUTH;
 
+// Rutas que se bloquean SIEMPRE que no cumplan su regla, aunque el modo
+// general siga en report. Sirve para cerrar una a una las que exponen datos,
+// sin esperar a pasar todo a enforce.
+//  - getTalleres: sin sesión devolvía correo, teléfono y RIF de cada negocio.
+//    Solo la usa la app del certificador, que manda sesión verificable.
+// Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
+const RUTAS_SIEMPRE_ENFORCE = new Set(['/usuarios/getTalleres']);
+
 // Personal de Solvers: aprueban talleres y validan pagos.
 const STAFF = ['Admin', 'Certificador'];
 const esStaff = sesion => !!sesion && STAFF.includes(sesion.rol);
@@ -268,6 +276,7 @@ const motivoBloqueo = async (regla, req, sesion) => {
   return null;
 };
 
+const RUTA_CANONICA = new Map(Object.keys(POLITICA).map((k) => [k.toLowerCase(), k]));
 const CLAVES_PRIVADAS = new Set(CAMPOS_PRIVADOS);
 /** Copia del cuerpo sin los campos privados, a cualquier profundidad. Pura. */
 const quitarCamposPrivados = (cuerpo) => {
@@ -294,13 +303,16 @@ const sinCamposPrivadosEnRespuesta = (res) => {
 
 const autenticacion = async (req, res, next) => {
   if (MODO === 'off' || req.method === 'OPTIONS') return next();
-  const ruta = (req.baseUrl + req.path).replace(/^\/api/, '').replace(/\/$/, '');
+  const pedida = (req.baseUrl + req.path).replace(/^\/api/, '').replace(/\/+$/, '');
+  // Express no distingue mayúsculas en las rutas (/getTalleres y /GETTALLERES
+  // llegan al mismo sitio): la regla se busca igual, sin distinguirlas.
+  const ruta = RUTA_CANONICA.get(pedida.toLowerCase()) || pedida;
   const regla = Object.prototype.hasOwnProperty.call(POLITICA, ruta) ? POLITICA[ruta] : REGLA_POR_DEFECTO;
   const sesion = await leerSesion(req);
   req.sesion = sesion;
   const motivo = await motivoBloqueo(regla, req, sesion);
   if (!motivo) return next();
-  if (MODO === 'enforce') {
+  if (MODO === 'enforce' || RUTAS_SIEMPRE_ENFORCE.has(ruta)) {
     return res
       .status(sesion ? 403 : 401)
       .json({ message: sesion ? 'No tienes permiso para esta acción.' : 'Tu sesión venció. Inicia sesión de nuevo.', codigo: sesion ? 'SIN_PERMISO' : 'SIN_SESION' });
@@ -321,4 +333,4 @@ const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
   return copia;
 };
 
-module.exports = { autenticacion, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS };
+module.exports = { autenticacion, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS, RUTAS_SIEMPRE_ENFORCE };
