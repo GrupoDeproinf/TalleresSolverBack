@@ -148,10 +148,17 @@ const REGLA_POR_DEFECTO = AUTH;
 //    arranca su plan y publica sus servicios). Sin esto, cualquiera que
 //    conociera la dirección podía hacerlo sin sesión. Solo la usa la app del
 //    certificador; el panel escribe la decisión directamente en Firestore.
+//  - deleteUserFromAuth: borra para siempre el acceso y la ficha de una
+//    cuenta. Sin esto, cualquiera que conociera el uid de otra persona podía
+//    borrarla sin sesión. Ahora solo la propia persona (o el personal). Las
+//    versiones de la app anteriores al 28 sep 2026 no mandan sesión: desde
+//    ellas ya no se puede borrar la cuenta; hay que actualizar la app o
+//    pedirlo a soporte.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
 const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/getTalleres',
   '/usuarios/actualizarStatusUsuario',
+  '/usuarios/deleteUserFromAuth',
 ]);
 
 // Personal de Solvers: aprueban talleres y validan pagos.
