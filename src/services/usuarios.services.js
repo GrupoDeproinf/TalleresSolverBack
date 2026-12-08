@@ -4334,7 +4334,40 @@ const savePropuesta = async (req, res) => {
     if (uidTaller && String(d.uid_usuario || "").trim() === uidTaller) {
       return res.status(400).json({ error: "No puedes cotizar tu propia solicitud." });
     }
-    if (!body.codigo_solicitud && d.codigo_solicitud) {
+    // El presupuesto es siempre del taller que tiene la sesión, con el nombre
+    // de su ficha: antes se guardaba el `uid_taller` que llegara, y cualquiera
+    // podía cotizar a nombre de otro negocio. Solo cotiza un taller aprobado.
+    // El personal puede registrarlo por un taller.
+    if (!esStaff(req.sesion)) {
+      if ((!req.sesion || req.sesion.rol !== "Taller" || !uidTaller) && negar(req, res, "solo un taller envía presupuestos")) return;
+      const dirigidaA = String(d.uid_taller || "").trim();
+      if (dirigidaA && !esTallerDe(req.sesion, d) && negar(req, res, "la solicitud es para otro taller")) return;
+      if (uidTaller) {
+        let ficha;
+        try {
+          ficha = await db.collection("Usuarios").doc(uidTaller).get();
+        } catch (e) {
+          console.error("savePropuesta ficha del taller:", e && e.message);
+          return res.status(503).json({ error: "No pudimos verificar tu negocio. Intenta de nuevo." });
+        }
+        const f = ficha.exists ? ficha.data() || {} : {};
+        const nombreFicha = String(f.nombre || "").trim();
+        if ((f.typeUser !== "Taller" || f.status !== "Aprobado") && negar(req, res, "el taller no está aprobado")) return;
+        if (!nombreFicha && negar(req, res, "la ficha del taller no tiene nombre")) return;
+        body.uid_taller = uidTaller;
+        if (nombreFicha) body.nombre_taller = nombreFicha;
+      }
+    }
+    // Solo los tres tipos de respuesta que manda la app.
+    const tipo = String(body.status == null ? "" : body.status).trim().toLowerCase();
+    if (!["cotizado", "inspeccion", "rechazada"].includes(tipo)) {
+      return res.status(400).json({ error: "El tipo de respuesta no es válido." });
+    }
+    // La solicitud y su conductor son los del documento leído, no los del envío.
+    body.uid_solicitud = sid;
+    if (d.uid_usuario != null) body.uid_usuario = d.uid_usuario;
+    delete body.id;
+    if (d.codigo_solicitud) {
       body.codigo_solicitud = d.codigo_solicitud;
       body.numero_solicitud = d.numero_solicitud;
     }
@@ -5145,7 +5178,25 @@ const getPlanesVencidos = async () => {
  */
 const notificarCertificadores = async (req, res) => {
   try {
-    const nombre = String(req.body?.nombre_taller || "").slice(0, 80);
+    let nombre = String(req.body?.nombre_taller || "").slice(0, 80);
+    // Solo un taller que está esperando revisión (la app lo llama justo
+    // después de enviar su perfil) o el personal. El nombre
+    // del aviso sale de la ficha del taller, no de lo que se mande.
+    if (!esStaff(req.sesion)) {
+      if ((!req.sesion || req.sesion.rol !== "Taller") && negar(req, res, "solo un taller avisa a los certificadores")) return;
+      if (req.sesion && req.sesion.uid) {
+        const ficha = await db.collection("Usuarios").doc(String(req.sesion.uid)).get();
+        const f = ficha.exists ? ficha.data() || {} : {};
+        const nombreFicha = String(f.nombre || "").trim();
+        // El aviso es «hay un negocio por certificar»: solo vale si ese
+        // negocio está de verdad esperando revisión (lo que ve el
+        // certificador en su lista). Un taller ya aprobado no puede mandarlo.
+        const porCertificar = f.typeUser === "Taller" && ["En espera por aprobación", "En espera de documentos"].includes(f.status);
+        if (!porCertificar && negar(req, res, "el taller no está esperando revisión")) return;
+        if (!nombreFicha && negar(req, res, "la ficha del taller no tiene nombre")) return;
+        if (nombreFicha) nombre = nombreFicha.slice(0, 80);
+      }
+    }
     const snap = await db.collection("Usuarios").where("typeUser", "==", "Certificador").get();
     const mensajes = snap.docs
       .map((d) => d.data()?.token)
