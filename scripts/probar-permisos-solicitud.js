@@ -83,11 +83,11 @@ const NEGADO = MODO === 'enforce' ? 403 : 200;
 
   console.log('Cambiar el estado de una solicitud');
   let r = await L('/usuarios/updateSolicitudStatus', U.updateSolicitudStatus, 'beto', { uid_solicitud: 'sol-ana', status: 'Cancelado' });
-  ok(r.status === NEGADO, `otro conductor: ${NEGADO}`, r);
+  ok(r.status === 403, `otro conductor: 403 en cualquier modo`, r);
   ok(MODO !== 'enforce' || datos.Solicitudes['sol-ana'].status !== 'Cancelado', 'la solicitud ajena no cambió', datos.Solicitudes['sol-ana']);
   datos = nuevaBase();
   r = await L('/usuarios/updateSolicitudStatus', U.updateSolicitudStatus, 'taller-1', { uid_solicitud: 'sol-asignada', status: 'Cancelado' });
-  ok(r.status === NEGADO, `el taller no cancela la solicitud del conductor: ${NEGADO}`, r);
+  ok(r.status === 403, `el taller no cancela la solicitud del conductor: 403 en cualquier modo`, r);
   r = await L('/usuarios/updateSolicitudStatus', U.updateSolicitudStatus, 'ana', { uid_solicitud: 'sol-ana', status: 'Aceptada' });
   ok(r.status === 400, 'el conductor solo puede cancelar (400 para otro estado)', r);
   datos = nuevaBase();
@@ -101,10 +101,10 @@ const NEGADO = MODO === 'enforce' ? 403 : 200;
   console.log('Aceptar o rechazar una propuesta');
   datos = nuevaBase();
   r = await L('/usuarios/updatePropuesta', U.updatePropuesta, 'beto', { uid_propuesta: 'p1', status: 'aceptada' });
-  ok(r.status === NEGADO, `otro conductor: ${NEGADO}`, r);
+  ok(r.status === 403, `otro conductor: 403 en cualquier modo`, r);
   datos = nuevaBase();
   r = await L('/usuarios/updatePropuesta', U.updatePropuesta, 'taller-1', { uid_propuesta: 'p1', status: 'aceptada' });
-  ok(r.status === NEGADO, `el taller no acepta su propia propuesta: ${NEGADO}`, r);
+  ok(r.status === 403, `el taller no acepta su propia propuesta: 403 en cualquier modo`, r);
   datos = nuevaBase();
   r = await L('/usuarios/updatePropuesta', U.updatePropuesta, 'ana', { uid_propuesta: 'p1', status: 'aceptada', uid_usuario: 'beto', status_extra: 'x' });
   ok(r.status === 200 && datos.Propuestas.p1.status === 'Aceptada' && datos.Solicitudes['sol-ana'].status === 'Aceptada', 'el conductor dueño acepta', r);
@@ -138,7 +138,7 @@ const NEGADO = MODO === 'enforce' ? 403 : 200;
 
   console.log('Fecha de visita');
   r = await L('/usuarios/updateScheduleDate', U.updateScheduleDate, 'beto', { uid: 'ana', scheduled_visit: '01-12-2026' });
-  ok(r.status === NEGADO, `no cambia la fecha de otra persona: ${NEGADO}`, r.status);
+  ok(r.status === 403, `no cambia la fecha de otra persona: 403 en cualquier modo`, r.status);
   r = await L('/usuarios/updateScheduleDate', U.updateScheduleDate, 'ana', { uid: 'ana', scheduled_visit: '01-12-2026' });
   ok(r.status === 200, 'cambia la suya', r);
 

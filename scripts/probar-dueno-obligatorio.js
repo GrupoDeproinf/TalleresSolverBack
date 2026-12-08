@@ -97,22 +97,22 @@ const NEGADO = ENF ? 403 : 200;
 
   console.log('Vehículos y documentos del conductor');
   r = await L('/usuarios/saveOrUpdateVehiculo', llega, 'beto', { uiduser: 'ana' });
-  ok(r.status === NEGADO, `guardar vehículo en otra cuenta: ${NEGADO}`, r);
+  ok(r.status === 403, `guardar vehículo en otra cuenta: 403 en cualquier modo`, r);
   r = await L('/usuarios/saveOrUpdateVehiculo', llega, 'ana', { uiduser: 'ana' });
   ok(r.status === 200, 'guardar vehículo propio pasa', r);
   r = await L('/usuarios/updateUsuarioDocumentacionConductor', llega, 'beto', { uid: 'ana' });
-  ok(r.status === NEGADO, `documentos de otro conductor: ${NEGADO}`, r);
+  ok(r.status === 403, `documentos de otro conductor: 403 en cualquier modo`, r);
   r = await L('/usuarios/updateUsuarioDocumentacionConductor', llega, 'ana', { uid: 'ana' });
   ok(r.status === 200, 'documentos propios pasan', r);
 
   console.log('Editar un servicio');
   datos = nuevaBase();
   r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'taller-2', { id: 's1', uid_taller: 'taller-2', nombre_servicio: 'Robado', estatus: false });
-  ok(r.status === NEGADO, `otro taller edita el servicio: ${NEGADO}`, r);
-  ok(!ENF || datos.Servicios.s1.nombre_servicio === 'Cambio de aceite', 'el servicio ajeno no cambió', datos.Servicios.s1);
+  ok(r.status === 403, `otro taller edita el servicio: 403 en cualquier modo`, r);
+  ok(datos.Servicios.s1.nombre_servicio === 'Cambio de aceite', 'el servicio ajeno no cambió', datos.Servicios.s1);
   datos = nuevaBase();
   r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'taller-1', { id: 's1', uid_taller: 'taller-2', estatus: false });
-  ok(r.status === NEGADO, `pasar el servicio a otro taller: ${NEGADO}`, r);
+  ok(r.status === 403, `pasar el servicio a otro taller: 403 en cualquier modo`, r);
   datos = nuevaBase();
   r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'taller-1', { id: 's1', uid_taller: 'taller-1', nombre_servicio: 'Cambio de aceite y filtro', estatus: false });
   ok(r.status === 200 && datos.Servicios.s1.nombre_servicio === 'Cambio de aceite y filtro', 'su taller lo edita', r);

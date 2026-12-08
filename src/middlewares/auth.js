@@ -173,6 +173,13 @@ const REGLA_POR_DEFECTO = AUTH;
 //  - notificarCertificadores: manda un aviso push a todos los certificadores.
 //    Sin sesión cualquiera podía mandárselo las veces que quisiera. Solo un
 //    taller o el personal.
+//  - Escrituras sobre la cuenta propia (perfil, documentos, vehículos,
+//    recordatorios, servicios, crear y responder solicitudes, fecha de visita,
+//    reseñas): sin sesión bastaba conocer el uid de otra persona para
+//    cambiarle los datos. Se cierran tras medir el registro del servidor del
+//    2 al 8 dic 2026: ninguna app las llamó sin sesión. Las apps anteriores
+//    al 28 sep 2026 no mandan sesión: desde ellas ya no se puede guardar;
+//    hay que actualizar. La app actual, ante un 401, pide entrar de nuevo.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
 const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/getTalleres',
@@ -184,6 +191,26 @@ const RUTAS_SIEMPRE_ENFORCE = new Set([
   '/usuarios/deleteService',
   '/usuarios/savePropuesta',
   '/usuarios/notificarCertificadores',
+  // Escrituras sobre la cuenta propia.
+  '/usuarios/UpdateClient',
+  '/usuarios/UpdateTaller',
+  '/usuarios/actualizarPerfilTaller',
+  '/usuarios/SaveTallerAll',
+  '/usuarios/UpdateUsuariosAll',
+  '/usuarios/UpdateTallerUsuarioDocs',
+  '/usuarios/updateUsuarioDocumentacionConductor',
+  '/usuarios/saveOrUpdateVehiculo',
+  '/usuarios/deleteVehiculo',
+  '/usuarios/updateVehiculoKm',
+  '/usuarios/saveUpdateNotificationUser',
+  '/usuarios/updateNotificationUser',
+  '/usuarios/saveOrUpdateService',
+  '/usuarios/saveSolicitud',
+  '/usuarios/updateScheduleDate',
+  '/usuarios/updateSolicitudStatus',
+  '/usuarios/updatePropuesta',
+  '/home/addCommentToService',
+  '/home/addCommentToTaller',
 ]);
 
 // Personal de Solvers: aprueban talleres y validan pagos.

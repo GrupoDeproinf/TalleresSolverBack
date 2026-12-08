@@ -99,8 +99,8 @@ const resena = (extra) => ({ uid_service: 's1', comentario: 'Muy bien', puntuaci
   ok(r.data && r.data.comment && !('email' in r.data.comment.usuario), 'la respuesta tampoco trae el correo', r.data);
   datos = nuevaBase();
   r = await L('/home/addCommentToService', H.addCommentToService, 'beto', resena());
-  ok(r.status === NEGADO, `reseñar a nombre de otra persona: ${NEGADO}`, r);
-  ok(!ENF || nuevas(SC).length === 0, 'no se guardó', nuevas(SC));
+  ok(r.status === 403, `reseñar a nombre de otra persona: 403 en cualquier modo`, r);
+  ok(nuevas(SC).length === 0, 'no se guardó', nuevas(SC));
   datos = nuevaBase();
   r = await L('/home/addCommentToService', H.addCommentToService, 'ana', resena({ uid_taller: 'taller-2', nombre_taller: 'Otro' }));
   g = nuevas(SC)[0];
@@ -119,14 +119,14 @@ const resena = (extra) => ({ uid_service: 's1', comentario: 'Muy bien', puntuaci
   ok(r.status === 409, 'servicio sin taller: 409 (no se usa el uid_taller del body)', r);
   datos = nuevaBase();
   r = await L('/home/addCommentToService', H.addCommentToService, 'taller-1', resena({ usuario: { uid: 'taller-1' } }));
-  ok(r.status === NEGADO, `el taller reseña su propio servicio: ${NEGADO}`, r);
+  ok(r.status === 403, `el taller reseña su propio servicio: 403 en cualquier modo`, r);
   datos = nuevaBase();
   r = await L('/home/addCommentToService', H.addCommentToService, 'auth-vieja', resena({ usuario: { uid: 'ficha-vieja', nombre: 'Carla' } }));
   g = nuevas(SC)[0];
   ok(r.status === 201 && g && g.usuario.uid === 'ficha-vieja' && g.usuario.nombre === 'Carla Antigua', 'cuenta antigua (ficha ≠ uid de Auth) reseña a su nombre', r);
   datos = nuevaBase();
   r = await L('/home/addCommentToService', H.addCommentToService, null, resena());
-  ok(r.status === (ENF ? 401 : 201), `sin sesión: ${ENF ? 401 : '201 (como antes, solo se registra)'}`, r);
+  ok(r.status === 401, `sin sesión: 401 en cualquier modo`, r);
 
   console.log('Reseñar un taller');
   datos = nuevaBase();
@@ -135,10 +135,10 @@ const resena = (extra) => ({ uid_service: 's1', comentario: 'Muy bien', puntuaci
   ok(r.status === 201 && g && g.usuario.nombre === 'Ana Pérez' && g.nombre_taller === 'Taller Uno', 'el conductor reseña el taller a su nombre', g);
   datos = nuevaBase();
   r = await L('/home/addCommentToTaller', H.addCommentToTaller, 'beto', { uid_taller: 'taller-1', puntuacion: 1, usuario: { uid: 'ana' } });
-  ok(r.status === NEGADO, `a nombre de otra persona: ${NEGADO}`, r);
+  ok(r.status === 403, `a nombre de otra persona: 403 en cualquier modo`, r);
   datos = nuevaBase();
   r = await L('/home/addCommentToTaller', H.addCommentToTaller, 'taller-1', { uid_taller: 'taller-1', puntuacion: 5, usuario: { uid: 'taller-1' } });
-  ok(r.status === NEGADO, `el taller se reseña a sí mismo: ${NEGADO}`, r);
+  ok(r.status === 403, `el taller se reseña a sí mismo: 403 en cualquier modo`, r);
   datos = nuevaBase();
   r = await L('/home/addCommentToTaller', H.addCommentToTaller, 'beto', { uid_taller: 'ana', puntuacion: 1, usuario: { uid: 'beto' } });
   ok(r.status === 404, 'no se reseña a un conductor como si fuera taller (404)', r);
