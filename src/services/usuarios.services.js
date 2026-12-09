@@ -1336,8 +1336,19 @@ const SaveTallerExtended = async (req, res) => {
       authProvider,
       responsable,
       categorias,
-      especialidades
+      especialidades,
+      selfieCedula,
+      fotoEquipo,
     } = req.body;
+
+    // Persona natural y servicio a domicilio («Negocios 2 y 3»). Se valida
+    // antes de crear la cuenta. Las apps anteriores no mandan nada: empresa
+    // con local, como siempre.
+    const negocio = require('./perfilNegocio');
+    const datosNegocio = negocio.limpiarDatosNegocio(req.body);
+    if (datosNegocio.error) {
+      return res.status(400).send({ message: datosNegocio.error });
+    }
 
     let userRecord;
     try {
@@ -1401,6 +1412,18 @@ const SaveTallerExtended = async (req, res) => {
       fotoInternaTallerUrl = (await uploadTallerDoc(uid, "fotoInternaTaller", fotoInternaTaller)) || fotoInternaTallerUrl;
     }
 
+    // Selfie con la cédula (privada, sin enlace: ver selfieCedula.js) y foto
+    // del equipo de trabajo (privada).
+    let selfieCedulaUrl = "";
+    let fotoEquipoUrl = "";
+    if (selfieCedula && selfieCedula !== "") {
+      const foto = fotoDeBase64(selfieCedula);
+      if (foto) selfieCedulaUrl = await require("./selfieCedula").subirSelfie(uid, foto.buffer, foto);
+    }
+    if (fotoEquipo && fotoEquipo !== "") {
+      fotoEquipoUrl = (await uploadTallerDoc(uid, "fotoEquipo", fotoEquipo)) || "";
+    }
+
     // Crear o actualizar el documento en la colección "Usuarios" con campos extendidos
     const infoUserCreated = {
       uid: uid,
@@ -1410,10 +1433,7 @@ const SaveTallerExtended = async (req, res) => {
       typeUser: 'Taller',
       email: email == undefined ? '' : email.toLowerCase(),
       // La contraseña NO se guarda en Firestore: solo vive en Firebase Auth.
-      // Si ya subió RIF + foto frente + foto interna, pasa directo a revisión.
-      status: rifIdFiscalUrl && fotoFrenteTallerUrl && fotoInternaTallerUrl
-        ? 'En espera por aprobación'
-        : 'En espera de documentos',
+      // El estatus se calcula abajo, con todos los datos ya reunidos.
       responsable: responsable == undefined ? '' : String(responsable).trim(),
       Direccion: Direccion == undefined ? '' : Direccion,
       RegComercial: RegComercial == undefined ? '' : RegComercial,
@@ -1443,8 +1463,17 @@ const SaveTallerExtended = async (req, res) => {
       },
       token: token,
       createdAt: new Date(),
-      horarios_atencion: horarios_atencion == undefined ? [] : horarios_atencion
+      horarios_atencion: horarios_atencion == undefined ? [] : horarios_atencion,
+      ...datosNegocio.campos,
+      ...(selfieCedulaUrl ? { selfieCedula: selfieCedulaUrl, selfie_subida_en: new Date() } : {}),
+      ...(fotoEquipoUrl ? { fotoEquipo: fotoEquipoUrl } : {}),
     };
+    // Si ya está todo lo que pide su caso (RIF; local: fotos del local; solo
+    // a domicilio: foto del equipo y zona; persona natural: identidad),
+    // pasa directo a revisión.
+    infoUserCreated.status = negocio.faltantesParaRevision(infoUserCreated).length
+      ? 'En espera de documentos'
+      : 'En espera por aprobación';
 
     // Especialidades elegidas en el registro (catálogo del cliente, con los
     // servicios que el negocio agregó a mano).
@@ -1711,10 +1740,18 @@ const getUserByUid = async (req, res) => {
     if (userDoc.exists) {
       console.log("Existe");
       // Si el documento existe, devolver los datos del usuario
+      let userData = limpiarUsuarioPublico(userDoc.data(), req.sesion, uid);
+      // La selfie se abre con un enlace temporal (POST /usuarios/selfieCedula);
+      // aquí solo va su ruta, y no a un certificador de otra zona.
+      if (userData && userData.selfieCedula && req.sesion && esCertificador(req.sesion) &&
+          (await motivoFueraDeAlcance(req.sesion, uid))) {
+        userData = { ...userData };
+        delete userData.selfieCedula;
+      }
       return res.status(200).send({
         message: "Usuario encontrado",
         // Sin token push ni contraseña para terceros (sí para el dueño y admin).
-        userData: limpiarUsuarioPublico(userDoc.data(), req.sesion, uid),
+        userData,
       });
     } else {
       console.log("No Existe");
@@ -1731,7 +1768,7 @@ const getUserByUid = async (req, res) => {
 };
 
 
-const SaveTallerAll = (req, res) => {
+const SaveTallerAll = async (req, res) => {
   try {
     const { uid, base64 } = req.body || {};
 
@@ -1748,6 +1785,17 @@ const SaveTallerAll = (req, res) => {
     // devuelve el taller a revisión, como hasta ahora; ningún otro estatus
     // puede llegar desde la app.
     const datos = soloPermitidos(req.body, CAMPOS_PERFIL_TALLER);
+    const negocioP = require('./perfilNegocio');
+    const datosNegocio = negocioP.limpiarDatosNegocio(datos);
+    if (datosNegocio.error) {
+      return res.status(400).send({ message: datosNegocio.error });
+    }
+    Object.assign(datos, datosNegocio.campos);
+    if (Object.prototype.hasOwnProperty.call(datos, "cedula")) {
+      const fichaAntes = (await db.collection("Usuarios").doc(uid).get()).data() || {};
+      const bloqueo = negocioP.cambioDeCedulaBloqueado(fichaAntes, datos);
+      if (bloqueo) return res.status(400).send({ message: bloqueo });
+    }
     if (Object.prototype.hasOwnProperty.call(req.body, "status")) {
       datos.status = "En espera por aprobación";
     }
@@ -1885,6 +1933,26 @@ const TALLER_DOC_FIELD_PATHS = {
   logotipoNegocio: (uid, ext) => `businessImages/${uid}/logotipoNegocio.${ext}`,
   fotoFrenteTaller: (uid, ext) => `businessImages/${uid}/fotoFrenteTaller.${ext}`,
   fotoInternaTaller: (uid, ext) => `businessImages/${uid}/fotoInternaTaller.${ext}`,
+  // Privada (carpeta documents/): solo el negocio y el personal. La selfie
+  // con cédula va aparte (selfieCedula.js).
+  fotoEquipo: (uid, ext) => `documents/${uid}/fotoEquipo.${ext}`,
+};
+
+/**
+ * Foto en base64 (o data URL) → {buffer, ext, contentType}; null si no es
+ * una imagen reconocible (JPEG, PNG o WebP).
+ */
+const fotoDeBase64 = (raw) => {
+  const t = typeof raw === "string" ? raw.trim() : "";
+  if (!t) return null;
+  const dataUrl = parseDataUrlBase64(t);
+  let buffer;
+  if (dataUrl) buffer = Buffer.from(dataUrl.base64, "base64");
+  else if (looksLikeRawBase64(t)) buffer = Buffer.from(t.replace(/\s/g, ""), "base64");
+  else return null;
+  const tipo = buffer && buffer.length ? sniffBufferType(buffer) : null;
+  if (!tipo || !["jpg", "png", "webp"].includes(tipo.ext)) return null;
+  return { buffer, ...tipo };
 };
 
 const isWebOrGsUrl = (s) => {
@@ -2025,6 +2093,40 @@ const UpdateTallerUsuarioDocs = async (req, res) => {
       [...CAMPOS_PERFIL_TALLER, ...CAMPOS_DOCUMENTOS_TALLER],
       { documentos: CAMPOS_DOCUMENTOS_TALLER },
     );
+    const negocio = require('./perfilNegocio');
+    const datosNegocio = negocio.limpiarDatosNegocio(payload);
+    if (datosNegocio.error) {
+      return res.status(400).send({ message: datosNegocio.error });
+    }
+    Object.assign(payload, datosNegocio.campos);
+    const fichaAntes = (await db.collection("Usuarios").doc(uid).get()).data() || {};
+    const cedulaBloqueada = negocio.cambioDeCedulaBloqueado(fichaAntes, payload);
+    if (cedulaBloqueada) {
+      return res.status(400).send({ message: cedulaBloqueada });
+    }
+
+    // Selfie con la cédula: una foto nueva se sube con nombre propio y la
+    // anterior queda para borrar; la ruta ya guardada no cambia nada; "" la
+    // quita. Cualquier otra cosa (p. ej. un enlace) se rechaza.
+    if (Object.prototype.hasOwnProperty.call(payload, "selfieCedula")) {
+      const selfie = require("./selfieCedula");
+      const pedida = String(payload.selfieCedula ?? "").trim();
+      const anterior = fichaAntes.selfieCedula;
+      if (pedida === (anterior || "")) {
+        delete payload.selfieCedula;
+      } else if (pedida === "") {
+        payload.selfieCedula = "";
+        if (selfie.esRutaSelfie(uid, anterior)) Object.assign(payload, selfie.marcarParaBorrar(anterior));
+      } else {
+        const foto = fotoDeBase64(pedida);
+        if (!foto) {
+          return res.status(400).send({ message: "La selfie con tu cédula debe ser una foto (JPG o PNG)." });
+        }
+        payload.selfieCedula = await selfie.subirSelfie(uid, foto.buffer, foto);
+        payload.selfie_subida_en = new Date();
+        if (selfie.esRutaSelfie(uid, anterior)) Object.assign(payload, selfie.marcarParaBorrar(anterior));
+      }
+    }
 
     // Misma lógica que SaveTallerAll para foto de perfil (base64 / imageTodelete), sobre `payload`.
     const getLastImageIndex = () =>
@@ -2146,18 +2248,27 @@ const UpdateTallerUsuarioDocs = async (req, res) => {
       });
     }
 
+    // Solo los documentos que vienen en la petición. Antes un documento que no
+    // venía se guardaba vacío y borraba el que ya estaba.
     const resolved = await Promise.all(
-      keys.map((k) =>
-        resolveTallerDocumentacionField(uid, k, payload[k] ?? "").then((v) => [
-          k,
-          v,
-        ])
-      )
+      keys
+        .filter((k) => Object.prototype.hasOwnProperty.call(payload, k))
+        .map((k) =>
+          resolveTallerDocumentacionField(uid, k, payload[k] ?? "").then((v) => [
+            k,
+            v,
+          ])
+        )
     );
 
     resolved.forEach(([k, v]) => {
       payload[k] = v;
     });
+
+    // Foto del equipo: solo si viene (si no, se conserva la guardada).
+    if (Object.prototype.hasOwnProperty.call(payload, "fotoEquipo")) {
+      payload.fotoEquipo = await resolveTallerDocumentacionField(uid, "fotoEquipo", String(payload.fotoEquipo ?? "").trim());
+    }
 
     delete payload.base64;
     delete payload.imageTodelete;
@@ -2166,13 +2277,11 @@ const UpdateTallerUsuarioDocs = async (req, res) => {
       if (payload[k] === undefined) delete payload[k];
     });
 
-    // Promover estatus si ya tiene RIF + foto frente + foto interna
-    const hasRif = payload.rifIdFiscal && String(payload.rifIdFiscal).trim() !== '';
-    const hasFrente = payload.fotoFrenteTaller && String(payload.fotoFrenteTaller).trim() !== '';
-    const hasInterna = payload.fotoInternaTaller && String(payload.fotoInternaTaller).trim() !== '';
-    if (hasRif && hasFrente && hasInterna) {
-      const currentSnap = await db.collection("Usuarios").doc(uid).get();
-      if (currentSnap.exists && currentSnap.data()?.status === 'En espera de documentos') {
+    // Pasa a revisión cuando, con lo guardado más lo que llega, ya tiene
+    // todo lo que pide su caso (misma regla que en el registro).
+    if (fichaAntes.status === 'En espera de documentos') {
+      const combinada = { ...fichaAntes, ...payload };
+      if (!negocio.faltantesParaRevision(combinada).length) {
         payload.status = 'En espera por aprobación';
       }
     }
@@ -2273,6 +2382,7 @@ const {
   zonasDeFicha,
   zonasDelCertificador,
   alAlcanceDelCertificador,
+  motivoFueraDeAlcance,
 } = require("./alcanceCertificador");
 
 const getTalleres = async (req, res) => {
@@ -2507,6 +2617,24 @@ const actualizarStatusUsuario = async (req, res) => {
     if (nuevoStatus === 'Rechazado' && motivoRechazo) {
       updateData.motivoRechazo = motivoRechazo;
     }
+    // Resultado de la revisión de identidad: queda guardado aunque la selfie
+    // se borre a los 30 días.
+    // Se guarda con la cédula y la selfie que se revisaron: una cédula
+    // distinta o una selfie nueva necesitan otra revisión.
+    const revision = (ficha) => ({
+      resultado: nuevoStatus,
+      fecha: new Date(),
+      cedula: typeof ficha.cedula === "string" ? ficha.cedula : "",
+      selfie: typeof ficha.selfieCedula === "string" ? ficha.selfieCedula : "",
+    });
+    const decide = nuevoStatus === "Aprobado" || nuevoStatus === "Rechazado";
+    // La app (1.4.16+) manda la cédula y la selfie que se vieron en pantalla.
+    // Si la ficha cambió mientras tanto, no se decide sobre algo no revisado.
+    const { cedula_revisada, selfie_revisada } = req.body || {};
+    const cambioSinRevisar = (ficha) =>
+      (typeof cedula_revisada === "string" && cedula_revisada !== (ficha.cedula || "")) ||
+      (typeof selfie_revisada === "string" && selfie_revisada !== (ficha.selfieCedula || ""));
+    const CAMBIO = { message: "La ficha cambió mientras la revisabas. Ábrela de nuevo antes de decidir.", codigo: "FICHA_CAMBIO" };
 
     if (esCert) {
       // Comprobación y cambio en una sola operación: si dos certificadores
@@ -2519,8 +2647,10 @@ const actualizarStatusUsuario = async (req, res) => {
         const snap = await t.get(ref);
         const taller = snap.exists ? snap.data() || {} : null;
         if (taller && alAlcanceDelCertificador(taller, zonas)) {
+          if (decide && cambioSinRevisar(taller)) return "cambio";
           updateData.certificador_key = req.sesion.uid;
           updateData.certificador_nombre = nombre;
+          if (decide) updateData.identidad_revisada = revision(taller);
           t.update(ref, updateData);
           return true;
         }
@@ -2535,12 +2665,28 @@ const actualizarStatusUsuario = async (req, res) => {
           sub && sub.pendiente_inicio === true
         );
       });
+      if (permitido === "cambio") return res.status(409).send(CAMBIO);
       if (!permitido) {
         return res.status(403).send({ message: "Este negocio no está entre tus pendientes por revisar.", codigo: "SIN_PERMISO" });
       }
     } else {
-      // Actualizar el campo 'status' en el documento del usuario
-      await db.collection("Usuarios").doc(uid).update(updateData);
+      // Actualizar el campo 'status' en el documento del usuario. La
+      // revisión de identidad se guarda con lo que tiene la ficha en ese
+      // mismo instante (lectura y escritura en una transacción).
+      const ref = db.collection("Usuarios").doc(uid);
+      const resultado = await db.runTransaction(async (t) => {
+        const snap = await t.get(ref);
+        if (!snap.exists) {
+          const e = new Error("no existe");
+          e.code = "not-found";
+          throw e;
+        }
+        const ficha = snap.data() || {};
+        if (decide && cambioSinRevisar(ficha)) return "cambio";
+        t.update(ref, decide ? { ...updateData, identidad_revisada: revision(ficha) } : updateData);
+        return "ok";
+      });
+      if (resultado === "cambio") return res.status(409).send(CAMBIO);
     }
 
     // Requerimiento 001: al aprobar, encender los servicios y arrancar el plan.
@@ -3319,6 +3465,32 @@ const saveOrUpdateService = async (req, res) => {
       puntuacion
     };
 
+    // Modalidad del servicio (en el local, a domicilio o ambos), nunca más
+    // amplia que la del negocio. También como typeService, que es lo que lee
+    // el panel.
+    try {
+      const negocio = require("./perfilNegocio");
+      const [snapTaller, snapPrevio] = await Promise.all([
+        uid_taller ? db.collection("Usuarios").doc(String(uid_taller)).get() : null,
+        id ? db.collection("Servicios").doc(String(id)).get() : null,
+      ]);
+      const ficha = snapTaller && snapTaller.exists ? snapTaller.data() || {} : {};
+      const previo = snapPrevio && snapPrevio.exists ? snapPrevio.data() || {} : null;
+      const pedida = req.body.modalidad;
+      if (pedida != null && !negocio.MODALIDADES.includes(pedida)) {
+        return res.status(400).send({ message: "Indica si el servicio es en tu local, a domicilio o ambos." });
+      }
+      const modalidad = negocio.modalidadParaGuardar(pedida, ficha, previo);
+      // Sin pedirla y sin cambio de modalidad del negocio, un servicio viejo
+      // queda como estaba (no se le escribe nada).
+      if (pedida != null || !previo || negocio.modalidadDeServicio(previo) !== modalidad) {
+        serviceData.modalidad = modalidad;
+        serviceData.typeService = modalidad;
+      }
+    } catch (e) {
+      console.error("saveOrUpdateService modalidad:", e && e.message);
+    }
+
     // Req. 006: el cupo del plan se valida con datos reales. Si no queda
     // cupo, el servicio se guarda igual pero oculto, y se avisa.
     let avisoCupo = '';
@@ -4045,7 +4217,7 @@ const saveSolicitud = async (req, res) => {
       talleres: talleresCercanos.map((t) => ({
         ...limpiarUsuarioPublico(t, req.sesion, t.uid_taller),
         uid_taller: t.uid_taller,
-        kmDistance: t.kmDistance,
+        kmDistance: require("./perfilNegocio").distanciaPublica(t.kmDistance, t),
       })),
     });
   } catch (error) {

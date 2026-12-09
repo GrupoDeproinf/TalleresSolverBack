@@ -35,6 +35,12 @@ const CAMPOS_PERFIL_TALLER = [
   'LinkTiktok',
   'metodos_pago',
   'horarios_atencion',
+  // Persona natural y servicio a domicilio (se validan en perfilNegocio.js).
+  'tipo_persona',
+  'modalidad',
+  'alcance_km',
+  'zona',
+  'nombres',
 ];
 
 // Documentos del taller. El servidor los sube a Storage y guarda la URL.
@@ -44,6 +50,8 @@ const CAMPOS_DOCUMENTOS_TALLER = [
   'logotipoNegocio',
   'fotoFrenteTaller',
   'fotoInternaTaller',
+  'selfieCedula',
+  'fotoEquipo',
 ];
 
 // Preferencias y token de notificaciones (UpdateUsuariosAll).

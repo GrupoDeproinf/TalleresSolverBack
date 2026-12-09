@@ -101,6 +101,17 @@ cronSchedule('*/5 * * * *', () => {
     .catch(() => {});
 });
 
+// Una vez al día, 3:20 a. m.: borra las selfies con cédula vencidas
+// (30 días después de la decisión; 90 si nunca la hubo).
+cronSchedule('20 3 * * *', () => {
+  require('./services/selfieCedula')
+    .borrarSelfiesVencidas()
+    .then((r) => {
+      if (r.marcadas || r.borradas || r.fallidas) console.log('Selfies vencidas:', JSON.stringify(r));
+    })
+    .catch((e) => console.error('Selfies vencidas:', e && e.message));
+});
+
 // Tasa oficial del BCV para la validación de pagos: al arrancar y cada hora.
 const actualizarTasaBcv = () =>
   require('./services/tasaBcv')
