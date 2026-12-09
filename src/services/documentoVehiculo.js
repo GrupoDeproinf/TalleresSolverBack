@@ -57,7 +57,7 @@ const TEXTO_O_NULO = { anyOf: [{ type: 'string' }, { type: 'null' }] };
 const ESQUEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['es_documento_vehicular', 'documento', 'placa', 'marca', 'modelo', 'anio', 'color', 'tipo'],
+  required: ['es_documento_vehicular', 'documento', 'placa', 'marca', 'modelo', 'anio', 'color', 'tipo', 'serial_niv'],
   properties: {
     es_documento_vehicular: { type: 'boolean' },
     documento: {
@@ -70,6 +70,7 @@ const ESQUEMA = {
     anio: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
     color: TEXTO_O_NULO,
     tipo: { anyOf: [{ type: 'string', enum: TIPOS }, { type: 'null' }] },
+    serial_niv: TEXTO_O_NULO,
   },
 };
 
@@ -80,6 +81,7 @@ Extrae solo lo que se lee con claridad en el documento:
 - marca y modelo: como aparecen, con mayúscula inicial (ej. Toyota, Corolla).
 - anio: el año del modelo del vehículo (4 cifras), no la fecha de emisión del documento.
 - color: el color principal, con mayúscula inicial.
+- serial_niv: el «Serial N.I.V.» del vehículo (si el documento no trae N.I.V., el «Serial de carrocería»), copiado carácter por carácter, en mayúsculas y sin espacios ni guiones. No uses el serial del motor. Si no se lee completo y con seguridad, null.
 - tipo: "Moto" si es motocicleta; "Camión" si es camión, gandola, chuto o similar de carga pesada; "Automóvil" para carros, camionetas, rústicos y pickups.
 
 Si un dato no aparece o no se lee con seguridad, pon null; no lo adivines.
@@ -89,6 +91,17 @@ const limpiarTexto = (v, max = 40) => {
   if (v == null) return null;
   const t = String(v).replace(/\s+/g, ' ').trim().slice(0, max);
   return t || null;
+};
+
+/**
+ * Serial N.I.V. (o de carrocería): solo letras y números, en mayúsculas.
+ * Válido entre 5 y 25 caracteres; fuera de eso no es un serial y devuelve
+ * null (no se recorta: un serial cortado sería un dato falso). Función pura.
+ */
+const limpiarSerial = (v) => {
+  if (typeof v !== 'string') return null;
+  const s = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return s.length >= 5 && s.length <= 25 ? s : null;
 };
 
 const normalizar = (r) => {
@@ -103,6 +116,7 @@ const normalizar = (r) => {
     anio,
     color: limpiarTexto(r.color, 30),
     tipo: TIPOS.includes(r.tipo) ? r.tipo : null,
+    serial_niv: limpiarSerial(r.serial_niv),
   };
 };
 
@@ -205,4 +219,4 @@ const leerDocumentoVehiculo = async (req, res) => {
   }
 };
 
-module.exports = { leerDocumentoVehiculo, normalizar, ESQUEMA };
+module.exports = { leerDocumentoVehiculo, normalizar, limpiarSerial, ESQUEMA };
