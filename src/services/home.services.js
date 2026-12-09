@@ -1,13 +1,9 @@
 const admin = require("firebase-admin");
-const { CAMPOS_PRIVADOS } = require("../middlewares/auth");
 
 /** Datos del taller que se pueden mostrar a cualquier conductor. */
-const tallerPublico = t => {
-  if (!t || typeof t !== "object") return t;
-  const copia = { ...t };
-  CAMPOS_PRIVADOS.forEach(c => delete copia[c]);
-  return copia;
-};
+// Ficha del taller que acompaña a cada servicio: la misma vista pública que
+// getUserByUid (sin documentos ni datos internos).
+const tallerPublico = t => require("../middlewares/auth").limpiarUsuarioPublico(t, null, null);
 const { db } = require("../firebase");
 
 const { getAuth, signInWithEmailAndPassword } = require("firebase/auth");

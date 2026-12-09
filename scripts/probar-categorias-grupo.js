@@ -29,7 +29,7 @@ const nuevaBase = () => {
   const d = { Categorias: {}, Servicios: {}, Usuarios: {} };
   Object.entries(CATEGORIAS).forEach(([id, nombre]) => { d.Categorias[id] = { nombre, estatus: true, imageUrl: `https://img.test/${id}.jpg` }; });
   d.Categorias[ACEITE].imageUrl = 'javascript:alert(1)';
-  const taller = (id) => { d.Usuarios[id] = { uid: id, typeUser: 'Taller', status: 'Aprobado', nombre: id, subscripcion_actual: { status: 'Aprobado' }, token: 'PRIVADO' }; };
+  const taller = (id) => { d.Usuarios[id] = { uid: id, typeUser: 'Taller', status: 'Aprobado', nombre: id, subscripcion_actual: { status: 'Aprobado' }, token: 'PRIVADO', rifIdFiscal: 'https://firebasestorage.googleapis.com/v0/b/x/o/documents%2Frif.pdf?alt=media&token=SECRETO', cedula: 'CEDULA' }; };
   ['t1', 't2', 't3'].forEach(taller);
   d.Usuarios.tx = { uid: 'tx', typeUser: 'Taller', status: 'Rechazado', subscripcion_actual: { status: 'Aprobado' } };
   const s = (id, uid_taller, uid_categoria, estatus = true) => { d.Servicios[id] = { uid_taller, uid_categoria, estatus, nombre_servicio: id }; };
@@ -142,11 +142,12 @@ const ok = (c, m, x) => { process.stdout.write(`${c ? '✔' : '✘'} ${m}\n`); i
   ok(r.status === 200 && nombres(r) === 'frenos', 'apps anteriores: una categoría sigue funcionando', r.data);
   r = await post('/home/getServiciosPaginados', { pageSize: 50 });
   ok(r.status === 200 && r.data.totalCount === 6, 'sin filtro: todos los publicados', r.data.totalCount);
-  ok(!JSON.stringify(r.data).includes('PRIVADO'), 'sin datos privados del taller');
+  ok(!/PRIVADO|SECRETO|CEDULA/.test(JSON.stringify(r.data)), 'inicio: el taller de cada servicio sale sin token, documentos ni cédula');
 
   process.stdout.write('Pestaña Categorías: lista por grupo\n');
   r = await post('/home/getProductsByCategory', { uids_categoria: G.suspension.uids_categoria });
   ok(r.status === 200 && r.data.map((s) => s.id).sort().join() === 'direc,tren', 'Suspensión', r.data);
+  ok(!/PRIVADO|SECRETO|CEDULA/.test(JSON.stringify(r.data)), 'Categorías: el taller sale sin token, documentos ni cédula');
   r = await post('/home/getProductsByCategory', { uids_categoria: [] });
   ok(r.status === 200 && Array.isArray(r.data) && r.data.length === 0, 'grupo sin categorías: vacío', r.data);
   r = await post('/home/getProductsByCategory', { uids_categoria: 'x' });
