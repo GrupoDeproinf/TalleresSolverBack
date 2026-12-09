@@ -159,10 +159,12 @@ const getServiciosPaginados = async (req, res) => {
       filter: filterNombre = "",
       uid_categoria,
       uids_categoria,
+      modalidad: filtroModalidad,
       id,
       latitude,
       longitude,
     } = req.body || {};
+    const negocio = require("./perfilNegocio");
 
     const page = Math.max(1, parseInt(pageIndex, 10) || 1);
     const size = Math.max(1, Math.min(100, parseInt(pageSize, 10) || 10));
@@ -243,17 +245,24 @@ const getServiciosPaginados = async (req, res) => {
         continue;
       }
       for (const { doc: servicioDoc, data: servicioData } of talleres) {
+        // Filtro del conductor: en un local o a domicilio.
+        if (!negocio.coincideModalidad(filtroModalidad, servicioData, tallerData)) continue;
         servicioData.uid_servicio = servicioDoc.id;
         const item = {
           id: servicioDoc.id,
           ...servicioData,
+          modalidad: negocio.modalidadDeServicio(servicioData),
           taller: tallerPublico(tallerData),
         };
 
         if (sortByDistance) {
           const { lat: tLat, lng: tLng } = getLatLngFromUbicacion(tallerData?.ubicacion);
           if (!Number.isNaN(tLat) && !Number.isNaN(tLng)) {
-            item._distanceKm = getDistanceKm(userLat, userLng, tLat, tLng);
+            const km = getDistanceKm(userLat, userLng, tLat, tLng);
+            // A domicilio: solo si el conductor está dentro de lo que recorre.
+            if (filtroModalidad === "domicilio" && !(km <= Number(tallerData.alcance_km || 0))) continue;
+            // Un negocio solo a domicilio no publica su base: distancia aproximada.
+            item._distanceKm = negocio.distanciaPublica(km, tallerData);
           } else {
             item._distanceKm = Infinity;
           }
@@ -596,6 +605,7 @@ const getProductsByCategory = async (req, res) => {
     //    Firestore admite como máximo 30 valores en "in": se pide por tandas.
     //    (Antes, con más de 30 talleres, la consulta fallaba y la lista salía vacía.)
     const talleresMap = {};
+    const tallerDatos = {};
     for (let i = 0; i < tallerIds.length; i += 30) {
       const talleresSnapshot = await db
         .collection("Usuarios")
@@ -606,11 +616,15 @@ const getProductsByCategory = async (req, res) => {
       talleresSnapshot.forEach(doc => {
         // Ruta pública: sin token de notificaciones ni otros campos privados.
         talleresMap[doc.data().uid] = { id: doc.id, ...limpiarUsuarioPublico(doc.data(), req.sesion, doc.id) };
+        tallerDatos[doc.data().uid] = doc.data();
       });
     }
 
     // 4️⃣ Combinar producto con taller y filtrar solo productos con talleres aprobados
+    // Solo lo que el negocio presta hoy (en su local o a domicilio).
+    const disponible = (p) => require("./perfilNegocio").servicioDisponible(p, tallerDatos[p.uid_taller]);
     const productsWithTaller = products
+      .filter((p) => !tallerDatos[p.uid_taller] || disponible(p))
       .map(product => ({
         ...product,
         taller: talleresMap[product.uid_taller] || null,

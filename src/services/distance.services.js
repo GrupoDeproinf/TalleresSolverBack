@@ -37,7 +37,8 @@ const getNearby = async (req, res) => {
       return res.status(404).json({ error: 'No se encontraron talleres.' });
     }
 
-    const talleres = result.docs.map((doc) => {
+    // Los negocios solo a domicilio no aparecen en el mapa (no publican su base).
+    const talleres = result.docs.filter((doc) => (doc.data() || {}).modalidad !== 'domicilio').map((doc) => {
       const data = doc.data();
       const distancia = calcularDistancia(lat, lng, data?.ubicacion?.lat, data?.ubicacion?.lng);
       return {
@@ -90,6 +91,8 @@ const getNearbyWithCategories = async (req, res) => {
       .get();
 
     const docsConSubscripcionAprobada = result.docs.filter((doc) => {
+      // Los negocios solo a domicilio no aparecen en el mapa.
+      if (doc.data()?.modalidad === 'domicilio') return false;
       const sub = doc.data()?.subscripcion_actual;
       return sub != null && typeof sub === "object" && sub.status === "Aprobado";
     });

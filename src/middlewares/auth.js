@@ -55,6 +55,7 @@ const POLITICA = {
   '/usuarios/buscarDireccion': P, // se usa durante el registro, aún sin sesión
   '/usuarios/catalogoServicios': P, // catálogo del registro, aún sin sesión
   '/usuarios/versionApp': P, // versión mínima: se pide antes de iniciar sesión
+  '/usuarios/selfieCedula': AUTH, // el permiso exacto se mira en selfieCedula.js
   '/usuarios/getMetodosPago': P,
   '/usuarios/getTiposVehiculo': P,
   '/usuarios/getServiceByUid': P,
@@ -188,6 +189,7 @@ const REGLA_POR_DEFECTO = AUTH;
 //    (texto fijo). Sin sesión cualquiera podía repetirlo sin límite.
 // Con AUTH_MODE=off no se bloquea nada (comportamiento anterior).
 const RUTAS_SIEMPRE_ENFORCE = new Set([
+  '/usuarios/selfieCedula',
   '/usuarios/getTalleres',
   '/usuarios/actualizarStatusUsuario',
   '/usuarios/deleteUserFromAuth',
@@ -500,7 +502,15 @@ const vistaPublica = (v) => {
 const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
   if (!usuario || typeof usuario !== 'object') return usuario;
   if (sesion && (esStaff(sesion) || sesion.uid === uidDueno)) return usuario;
-  return vistaPublica(usuario);
+  const copia = vistaPublica(usuario);
+  // Solo a domicilio: no se publica dónde está (dirección ni coordenadas);
+  // se muestran la zona y hasta dónde se desplaza.
+  if (usuario.modalidad === 'domicilio') {
+    ['Direccion', 'ubicacion', 'lat', 'lng'].forEach((k) => delete copia[k]);
+  }
+  // Persona natural: su RIF es un dato personal.
+  if (usuario.tipo_persona === 'natural') delete copia.rif;
+  return copia;
 };
 
 module.exports = { autenticacion, debeBloquear, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS, CAMPOS_SOLO_DUENO, RUTAS_SIEMPRE_ENFORCE, rutaDeAlmacenamiento };
