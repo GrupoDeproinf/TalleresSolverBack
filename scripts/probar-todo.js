@@ -32,7 +32,7 @@ console.log(`Sintaxis: ${archivos.length} archivos revisados`);
 
 // 2. Pruebas.
 const pruebas = fs.readdirSync(dir).filter((f) => /^probar-.*\.js$/.test(f) && f !== 'probar-todo.js' && !EN_VIVO.has(f));
-const modos = { 'probar-permisos-solicitud.js': ['enforce', 'report'], 'probar-dueno-obligatorio.js': ['enforce', 'report'], 'probar-resenas.js': ['enforce', 'report'], 'probar-respuesta-privada.js': ['enforce', 'report'], 'probar-aprobar-taller.js': ['enforce', 'report'], 'probar-borrar-cuenta.js': ['enforce', 'report'], 'probar-rutas-cerradas.js': ['enforce', 'report'], 'probar-presupuesto-taller.js': ['enforce', 'report'], 'probar-escrituras-cerradas.js': ['enforce', 'report'], 'probar-avisos-personal.js': ['enforce', 'report'], 'probar-certificador-alcance.js': ['enforce', 'report'] };
+const modos = { 'probar-permisos-solicitud.js': ['enforce', 'report'], 'probar-dueno-obligatorio.js': ['enforce', 'report'], 'probar-resenas.js': ['enforce', 'report'], 'probar-respuesta-privada.js': ['enforce', 'report'], 'probar-aprobar-taller.js': ['enforce', 'report'], 'probar-borrar-cuenta.js': ['enforce', 'report'], 'probar-rutas-cerradas.js': ['enforce', 'report'], 'probar-presupuesto-taller.js': ['enforce', 'report'], 'probar-escrituras-cerradas.js': ['enforce', 'report'], 'probar-avisos-personal.js': ['enforce', 'report'], 'probar-certificador-alcance.js': ['enforce', 'report'], 'probar-version-app.js': ['enforce', 'report'] };
 for (const f of pruebas) {
   for (const modo of modos[f] || [null]) {
     const env = { ...process.env };

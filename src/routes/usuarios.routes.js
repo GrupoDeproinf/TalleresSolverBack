@@ -31,6 +31,7 @@ router.get('/tasaBcv', require('../services/tasaBcv').obtenerTasa);
 router.get('/buscarDireccion', require('../services/direcciones').buscarDireccion);
 
 router.get('/catalogoServicios', require('../services/catalogoServicios').obtenerCatalogo);
+router.get('/versionApp', require('../services/versionApp').versionApp);
 
 router.post('/authenticateUser', Usuarios.authenticateUser);  
 

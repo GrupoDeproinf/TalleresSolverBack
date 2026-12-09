@@ -53,6 +53,7 @@ const POLITICA = {
   '/usuarios/tasaBcv': P, // dato público del BCV
   '/usuarios/buscarDireccion': P, // se usa durante el registro, aún sin sesión
   '/usuarios/catalogoServicios': P, // catálogo del registro, aún sin sesión
+  '/usuarios/versionApp': P, // versión mínima: se pide antes de iniciar sesión
   '/usuarios/getMetodosPago': P,
   '/usuarios/getTiposVehiculo': P,
   '/usuarios/getServiceByUid': P,
