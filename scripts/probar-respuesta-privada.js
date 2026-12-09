@@ -14,7 +14,7 @@ const datos = {
   Usuarios: {
     'taller-1': { typeUser: 'Taller', status: 'En espera por aprobación', estado: 'Miranda', nombre: 'Uno', email: 'uno@x.test', token: 'TOKEN-1', password: 'clave', subscripcion_actual: { nombre: 'GRATIS', token: 'anidado' } },
     'taller-2': { typeUser: 'Taller', status: 'Aprobado', estado: 'Miranda', nombre: 'Dos', token: 'TOKEN-2', fcmToken: 'F2' },
-    cert: { typeUser: 'Certificador' },
+    cert: { typeUser: 'Certificador', estado: 'Miranda' },
     ana: { typeUser: 'Cliente' },
   },
 };
@@ -99,9 +99,9 @@ const ENF = MODO === 'enforce';
   x = await llamar('/getTalleres', 'no.es.valido', { todos: true });
   ok(x.status === 401, 'sesión inválida o vencida: 401', x);
   x = await llamar('/getTalleres', 'cert', { todos: true });
-  ok(x.status === 200 && x.data.length === 2 && x.data.some((t) => t.token === 'TOKEN-1' && t.email === 'uno@x.test'), 'certificador con sesión: recibe todo, como antes', x.crudo);
+  ok(x.status === 200 && x.data.length === 1 && x.data[0].token === 'TOKEN-1' && x.data[0].email === 'uno@x.test', 'certificador con sesión: recibe completos los pendientes de su zona (no los aprobados)', x.crudo);
   x = await llamar('/getTalleres', 'cert', {});
-  ok(x.status === 200 && x.data.length === 1, 'certificador, solo pendientes: como antes', x.crudo);
+  ok(x.status === 200 && x.data.length === 1, 'certificador, sin pedir todos: los mismos pendientes', x.crudo);
 
   console.log(`Otra ruta protegida (${RUTA_ADMIN}): sigue el modo general`);
   x = await llamar(RUTA_ADMIN, null, {});

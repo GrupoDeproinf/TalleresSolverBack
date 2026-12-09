@@ -2251,10 +2251,45 @@ const esTallerEliminado = (usuario) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "") === "eliminado";
 
+// ── Alcance del certificador ────────────────────────────────────────────────
+// Un certificador solo trabaja con los negocios que están esperando revisión
+// en su zona (el `estado` de SU ficha, que asigna el administrador en el
+// panel). No ve la cartera: ni aprobados, ni rechazados, ni vencidos. Antes la
+// zona se leía del body y con `todos: true` recibía todos los negocios.
+const ESTATUS_POR_CERTIFICAR = ["En espera por aprobación", "En espera de documentos"];
+const esCertificador = (sesion) => !!sesion && sesion.rol === "Certificador";
+
+/** Zonas (estados del país) de la ficha del certificador. [] si no tiene. */
+const zonasDeFicha = (d) => {
+  const ficha = d.exists ? d.data() || {} : {};
+  const crudo = Array.isArray(ficha.estado) ? ficha.estado : [ficha.estado];
+  return {
+    zonas: crudo.filter((e) => typeof e === "string").map((e) => e.trim()).filter(Boolean),
+    nombre: String(ficha.nombre || "").trim(),
+  };
+};
+const zonasDelCertificador = async (sesion) =>
+  zonasDeFicha(await db.collection("Usuarios").doc(String(sesion.uid)).get());
+
+/** ¿Este negocio está por certificar y en una de esas zonas? */
+const alAlcanceDelCertificador = (taller, zonas) =>
+  !!taller &&
+  taller.typeUser === "Taller" &&
+  ESTATUS_POR_CERTIFICAR.includes(taller.status) &&
+  typeof taller.estado === "string" &&
+  zonas.includes(taller.estado.trim());
+
 const getTalleres = async (req, res) => {
   try {
 
-    const { todos } = req.body;
+    let { todos } = req.body;
+    let zonasCert = null;
+    if (esCertificador(req.sesion)) {
+      // Solo pendientes, y solo de su zona: se ignora `todos`.
+      todos = false;
+      zonasCert = (await zonasDelCertificador(req.sesion)).zonas;
+      if (zonasCert.length === 0) return res.send([]);
+    }
     // El filtro de estado se valida antes de consultar. Un certificador sin
     // estado asignado manda `estado: null` (o "" o []): no es un error, pero
     // tampoco le abre los talleres de todo el país; recibe una lista vacía.
@@ -2287,7 +2322,7 @@ const getTalleres = async (req, res) => {
 
     const result = await query.get();
 
-    if (result.empty && todos === true) {
+    if (result.empty && (todos === true || zonasCert)) {
       return res.send([]);
     }
     if (result.empty) {
@@ -2303,6 +2338,10 @@ const getTalleres = async (req, res) => {
     // ocultan, el documento sigue en Usuarios.
     if (todos === true) {
       usuarios = usuarios.filter((usuario) => !esTallerEliminado(usuario));
+    }
+
+    if (zonasCert) {
+      usuarios = usuarios.filter((usuario) => alAlcanceDelCertificador(usuario, zonasCert));
     }
 
     // Filtrar en memoria según el estado
@@ -2456,13 +2495,57 @@ const actualizarStatusUsuario = async (req, res) => {
       certificador_key,
     };
 
+    // Un certificador solo decide (aprobar o rechazar) sobre un negocio que
+    // está esperando revisión en su zona; nunca sobre uno ya aprobado o de
+    // otra zona. Y queda registrado con su identidad real, no con la que
+    // llegue en el envío.
+    let esCert = false;
+    if (esCertificador(req.sesion)) {
+      if (typeof uid !== "string" || !["Aprobado", "Rechazado"].includes(nuevoStatus)) {
+        return res.status(400).send({ message: "La decisión no es válida." });
+      }
+      esCert = true;
+    }
+
     // Incluir motivo de rechazo solo cuando aplica
     if (nuevoStatus === 'Rechazado' && motivoRechazo) {
       updateData.motivoRechazo = motivoRechazo;
     }
 
-    // Actualizar el campo 'status' en el documento del usuario
-    await db.collection("Usuarios").doc(uid).update(updateData);
+    if (esCert) {
+      // Comprobación y cambio en una sola operación: si dos certificadores
+      // deciden a la vez sobre el mismo negocio, solo vale la primera. La zona
+      // y el nombre del certificador se leen aquí mismo, de su ficha.
+      const ref = db.collection("Usuarios").doc(uid);
+      const refCert = db.collection("Usuarios").doc(String(req.sesion.uid));
+      const permitido = await db.runTransaction(async (t) => {
+        const { zonas, nombre } = zonasDeFicha(await t.get(refCert));
+        const snap = await t.get(ref);
+        const taller = snap.exists ? snap.data() || {} : null;
+        if (taller && alAlcanceDelCertificador(taller, zonas)) {
+          updateData.certificador_key = req.sesion.uid;
+          updateData.certificador_nombre = nombre;
+          t.update(ref, updateData);
+          return true;
+        }
+        // Reintento: él mismo ya lo aprobó pero la puesta en marcha (publicar
+        // servicios, arrancar el plan) no terminó. No se decide de nuevo;
+        // solo se repite la puesta en marcha, que no duplica nada.
+        const sub = taller && taller.subscripcion_actual;
+        return !!(
+          taller && nuevoStatus === "Aprobado" && taller.typeUser === "Taller" &&
+          taller.status === "Aprobado" && taller.certificador_key === req.sesion.uid &&
+          typeof taller.estado === "string" && zonas.includes(taller.estado.trim()) &&
+          sub && sub.pendiente_inicio === true
+        );
+      });
+      if (!permitido) {
+        return res.status(403).send({ message: "Este negocio no está entre tus pendientes por revisar.", codigo: "SIN_PERMISO" });
+      }
+    } else {
+      // Actualizar el campo 'status' en el documento del usuario
+      await db.collection("Usuarios").doc(uid).update(updateData);
+    }
 
     // Requerimiento 001: al aprobar, encender los servicios y arrancar el plan.
     if (nuevoStatus === "Aprobado") {
