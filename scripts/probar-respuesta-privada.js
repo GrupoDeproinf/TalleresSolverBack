@@ -11,6 +11,7 @@ const MODO = (process.env.AUTH_MODE || 'report').toLowerCase();
 process.env.AUTH_MODE = MODO;
 
 const datos = {
+  Admins: { a1: { email: 'jefe@solvers.test' } },
   Usuarios: {
     'taller-1': { typeUser: 'Taller', status: 'En espera por aprobación', estado: 'Miranda', nombre: 'Uno', email: 'uno@x.test', token: 'TOKEN-1', password: 'clave', subscripcion_actual: { nombre: 'GRATIS', token: 'anidado' } },
     'taller-2': { typeUser: 'Taller', status: 'Aprobado', estado: 'Miranda', nombre: 'Dos', token: 'TOKEN-2', fcmToken: 'F2' },
@@ -32,7 +33,7 @@ const consulta = (n, f = []) => ({
 const db = {
   collection: (n) => ({ ...consulta(n), doc: (id) => ({ id, get: async () => ({ id, exists: !!(datos[n] || {})[id], data: () => (datos[n] || {})[id] }) }) }),
 };
-const admin = { auth: () => ({ verifyIdToken: async (t) => { if (!t.startsWith('a.b.')) throw new Error('token inválido'); return { uid: t.replace(/^a\.b\./, '') }; }, getUser: async (uid) => ({ uid }) }) };
+const admin = { auth: () => ({ verifyIdToken: async (t) => { if (!t.startsWith('a.b.')) throw new Error('token inválido'); const uid = t.replace(/^a\.b\./, ''); return uid === 'jefe' ? { uid, email: 'jefe@solvers.test' } : { uid }; }, getUser: async (uid) => ({ uid }) }) };
 const bucket = { name: 'prueba', getFiles: async () => [[]], file: () => ({ save: async () => {}, delete: async () => {} }) };
 require.cache[path.resolve(__dirname, '../src/firebase.js')] = { exports: { admin, db, bucket }, loaded: true, id: 'f' };
 require.cache[require.resolve('firebase/auth')] = { exports: { getAuth: () => ({}), signInWithEmailAndPassword: async () => ({}) }, loaded: true, id: 'fa' };
@@ -115,7 +116,7 @@ const ENF = MODO === 'enforce';
   x = await llamar(RUTA_ADMIN, 'ana', {});
   if (ENF) ok(x.status === 403, 'conductor: 403', x);
   else ok(x.status === 200 && !/TOKEN-|clave|F2/.test(x.crudo), 'conductor en report: sin tokens ni contraseñas', x.crudo);
-  x = await llamar(RUTA_ADMIN, 'cert', {});
+  x = await llamar(RUTA_ADMIN, 'jefe', {});
   ok(x.status === 200 && x.data.some((t) => t.token === 'TOKEN-1'), 'personal con sesión: recibe todo', x.crudo);
 
   console.log('Rutas que la regla permite');

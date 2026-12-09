@@ -10,6 +10,7 @@ const MODO = (process.env.AUTH_MODE || 'report').toLowerCase();
 process.env.AUTH_MODE = MODO;
 
 const nuevaBase = () => ({
+  Admins: { a1: { email: 'jefe@solvers.test' } },
   Usuarios: {
     ana: { typeUser: 'Cliente', nombre: 'Ana' },
     beto: { typeUser: 'Cliente', nombre: 'Beto' },
@@ -41,7 +42,7 @@ const refDe = (n, id) => ({
 });
 const db = { collection: (n) => ({ ...consulta(n), doc: (id) => refDe(n, id) }) };
 const servicioAuth = () => ({
-  verifyIdToken: async (t) => { if (!t.startsWith('a.b.')) throw new Error('token inválido'); return { uid: t.replace(/^a\.b\./, '') }; },
+  verifyIdToken: async (t) => { if (!t.startsWith('a.b.')) throw new Error('token inválido'); const uid = t.replace(/^a\.b\./, ''); return uid === 'jefe' ? { uid, email: 'jefe@solvers.test' } : { uid }; },
   getUser: async (uid) => ({ uid }),
   deleteUser: async (uid) => { if (!auth.has(uid)) { const e = new Error('no existe'); e.code = 'auth/user-not-found'; throw e; } auth.delete(uid); },
 });
@@ -115,7 +116,7 @@ const todoSigue = () => Object.keys(datos.Usuarios).length === 5 && auth.size ==
   ok(x.status === 200 && !datos.Usuarios.taller && !auth.has('taller'), 'un taller borra su propia cuenta', x);
 
   reiniciar();
-  x = await llamar('/deleteUserFromAuth', 'cert', { uid: 'beto' });
+  x = await llamar('/deleteUserFromAuth', 'jefe', { uid: 'beto' });
   ok(x.status === 200 && !datos.Usuarios.beto && !auth.has('beto'), 'el personal puede borrar una cuenta', x);
 
   process.stdout.write('Cuenta antigua (la ficha no usa el uid de Auth)\n');

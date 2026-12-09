@@ -8,6 +8,7 @@ const MODO = (process.env.AUTH_MODE || 'enforce').toLowerCase();
 process.env.AUTH_MODE = MODO;
 
 const nuevaBase = () => ({
+  Admins: { a1: { email: 'jefe@solvers.test' } },
   Usuarios: {
     ana: { typeUser: 'Cliente', nombre: 'Ana Pérez', email: 'ana@ejemplo.com', image_perfil: 'https://x/ana.jpg' },
     beto: { typeUser: 'Cliente', nombre: 'Beto Gómez', email: 'beto@ejemplo.com' },
@@ -48,7 +49,7 @@ let seq = 0;
 const db = {
   collection: (n) => ({ ...consulta(n), doc: (id) => refDe(n, id), add: async (d) => { const id = `n${seq += 1}`; (datos[n] = datos[n] || {})[id] = d; return refDe(n, id); } }),
 };
-const admin = { auth: () => ({ verifyIdToken: async (t) => ({ uid: t.replace(/^a\.b\./, '') }), getUser: async (uid) => ({ uid }) }) };
+const admin = { auth: () => ({ verifyIdToken: async (t) => { const uid = t.replace(/^a\.b\./, ''); return uid === 'jefe' ? { uid, email: 'jefe@solvers.test' } : { uid }; }, getUser: async (uid) => ({ uid }) }) };
 require.cache[path.resolve(__dirname, '../src/firebase.js')] = { exports: { admin, db, bucket: {} }, loaded: true, id: 'f' };
 require.cache[require.resolve('firebase/auth')] = { exports: { getAuth: () => ({}), signInWithEmailAndPassword: async () => ({}) }, loaded: true, id: 'fa' };
 
@@ -156,7 +157,7 @@ const resena = (extra) => ({ uid_service: 's1', comentario: 'Muy bien', puntuaci
   ok(r.status === 200 && r.data.length === 1 && r.data[0].id === 'sub1', 'el taller ve las suyas', r);
   r = await L('/home/getSubscriptionById', H.getSubscriptionsById, 'taller-1', { uid: 'taller-2' });
   ok(r.status === (ENF ? 403 : 200), `las de otro taller: ${ENF ? 403 : 200}`, r);
-  r = await L('/home/getSubscriptionById', H.getSubscriptionsById, 'cert', { uid: 'taller-2' });
+  r = await L('/home/getSubscriptionById', H.getSubscriptionsById, 'jefe', { uid: 'taller-2' });
   ok(r.status === 200 && r.data[0].id === 'sub2', 'el personal ve las de cualquiera', r);
 
   console.log(fallos ? `\n${fallos} prueba(s) fallaron` : '\nTodas las pruebas pasaron');

@@ -8,6 +8,7 @@ const MODO = (process.env.AUTH_MODE || 'enforce').toLowerCase();
 process.env.AUTH_MODE = MODO;
 
 const nuevaBase = () => ({
+  Admins: { a1: { email: 'jefe@solvers.test' } },
   Usuarios: {
     ana: { typeUser: 'Cliente' },
     beto: { typeUser: 'Cliente' },
@@ -47,7 +48,7 @@ const db = {
   batch: () => { const ops = []; return { update: (ref, c) => ops.push([ref, c]), commit: async () => { for (const [r, c] of ops) await r.update(c); } }; },
 };
 const admin = {
-  auth: () => ({ verifyIdToken: async (t) => ({ uid: t.replace(/^a\.b\./, '') }), getUser: async (uid) => ({ uid }) }),
+  auth: () => ({ verifyIdToken: async (t) => { const uid = t.replace(/^a\.b\./, ''); return uid === 'jefe' ? { uid, email: 'jefe@solvers.test' } : { uid }; }, getUser: async (uid) => ({ uid }) }),
 };
 const bucket = { name: 'prueba', getFiles: async () => [[]], file: () => ({ save: async () => {}, delete: async () => {} }) };
 require.cache[path.resolve(__dirname, '../src/firebase.js')] = { exports: { admin, db, bucket }, loaded: true, id: 'f' };
@@ -90,7 +91,7 @@ const NEGADO = ENF ? 403 : 200;
   ok(r.status === 200 && r.data.llego, 'con su propio uid pasa', r);
   r = await L('/usuarios/getVehiculosByUsuarioUid', llega, 'ana', { uid: 'beto' });
   ok(r.status === NEGADO, `con uid ajeno: ${NEGADO}`, r);
-  r = await L('/usuarios/getVehiculosByUsuarioUid', llega, 'cert', {});
+  r = await L('/usuarios/getVehiculosByUsuarioUid', llega, 'jefe', {});
   ok(r.status === 200, 'el personal pasa aunque falte el campo', r);
   r = await L('/usuarios/getVehiculosByUsuarioUid', llega, null, { uid: 'ana' });
   ok(r.status === (ENF ? 401 : 200), `sin sesión: ${ENF ? 401 : 200}`, r);
@@ -117,7 +118,7 @@ const NEGADO = ENF ? 403 : 200;
   r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'taller-1', { id: 's1', uid_taller: 'taller-1', nombre_servicio: 'Cambio de aceite y filtro', estatus: false });
   ok(r.status === 200 && datos.Servicios.s1.nombre_servicio === 'Cambio de aceite y filtro', 'su taller lo edita', r);
   datos = nuevaBase();
-  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'cert', { id: 's1', uid_taller: 'taller-1', nombre_servicio: 'Revisado', estatus: false });
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'jefe', { id: 's1', uid_taller: 'taller-1', nombre_servicio: 'Revisado', estatus: false });
   ok(r.status === 200 && datos.Servicios.s1.nombre_servicio === 'Revisado', 'el personal lo edita', r);
 
   datos = nuevaBase();
@@ -145,7 +146,7 @@ const NEGADO = ENF ? 403 : 200;
   ok(r.status === 200 && !datos.Servicios.s1, 'su taller lo borra', r);
   datos = nuevaBase();
   datos.Servicios.s1.estatus = true;
-  r = await L('/usuarios/deleteService', U.deleteService, 'cert', { id: 's1', uid_taller: 'taller-2' });
+  r = await L('/usuarios/deleteService', U.deleteService, 'jefe', { id: 's1', uid_taller: 'taller-2' });
   ok(r.status === 200 && // (la base en memoria guarda la ruta con puntos tal cual)
     datos.Usuarios['taller-1']['subscripcion_actual.cantidad_servicios'] === '4' && !('subscripcion_actual.cantidad_servicios' in datos.Usuarios['taller-2']),
     'el cupo vuelve al dueño real, no al que dice el body', datos.Usuarios);

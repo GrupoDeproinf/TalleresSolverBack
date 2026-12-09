@@ -193,7 +193,7 @@ const ok = (c, m, x) => { process.stdout.write(`${c ? '✔' : '✘'} ${m}\n`); i
   x = await llamar('/usuarios/UpdateUsuariosAll', 'ana', { uid: 'ana', token: 'TOKEN-NUEVO' });
   ok(x.status === 200 && datos.Usuarios.ana.token === 'TOKEN-NUEVO', 'una persona guarda su token de notificaciones', { x, ana: datos.Usuarios.ana });
   reiniciar();
-  x = await llamar('/usuarios/updateScheduleDate', 'cert', { uid: 't2', scheduled_visit: '16-12-2026' });
+  x = await llamar('/usuarios/updateScheduleDate', 'jefe', { uid: 't2', scheduled_visit: '16-12-2026' });
   ok(x.status === 200 && datos.Usuarios.t2.scheduled_visit === '16-12-2026', 'el personal puede hacerlo por un taller', x);
   reiniciar();
   x = await llamar('/usuarios/saveUpdateNotificationUser', 'ana', { uiduser: 'ana' });

@@ -2251,33 +2251,13 @@ const esTallerEliminado = (usuario) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "") === "eliminado";
 
-// ── Alcance del certificador ────────────────────────────────────────────────
-// Un certificador solo trabaja con los negocios que están esperando revisión
-// en su zona (el `estado` de SU ficha, que asigna el administrador en el
-// panel). No ve la cartera: ni aprobados, ni rechazados, ni vencidos. Antes la
-// zona se leía del body y con `todos: true` recibía todos los negocios.
-const ESTATUS_POR_CERTIFICAR = ["En espera por aprobación", "En espera de documentos"];
-const esCertificador = (sesion) => !!sesion && sesion.rol === "Certificador";
-
-/** Zonas (estados del país) de la ficha del certificador. [] si no tiene. */
-const zonasDeFicha = (d) => {
-  const ficha = d.exists ? d.data() || {} : {};
-  const crudo = Array.isArray(ficha.estado) ? ficha.estado : [ficha.estado];
-  return {
-    zonas: crudo.filter((e) => typeof e === "string").map((e) => e.trim()).filter(Boolean),
-    nombre: String(ficha.nombre || "").trim(),
-  };
-};
-const zonasDelCertificador = async (sesion) =>
-  zonasDeFicha(await db.collection("Usuarios").doc(String(sesion.uid)).get());
-
-/** ¿Este negocio está por certificar y en una de esas zonas? */
-const alAlcanceDelCertificador = (taller, zonas) =>
-  !!taller &&
-  taller.typeUser === "Taller" &&
-  ESTATUS_POR_CERTIFICAR.includes(taller.status) &&
-  typeof taller.estado === "string" &&
-  zonas.includes(taller.estado.trim());
+// Alcance del certificador: ver services/alcanceCertificador.js.
+const {
+  esCertificador,
+  zonasDeFicha,
+  zonasDelCertificador,
+  alAlcanceDelCertificador,
+} = require("./alcanceCertificador");
 
 const getTalleres = async (req, res) => {
   try {
@@ -3297,6 +3277,15 @@ const saveOrUpdateService = async (req, res) => {
         if (negar(req, res, "servicio de otro taller")) return;
       }
     }
+    // El certificador solo edita servicios del negocio que indica, y ese
+    // negocio ya pasó el control de alcance (pendiente de su zona). Así no
+    // puede tocar el servicio de otro negocio dando el id.
+    if (id && esCertificador(req.sesion)) {
+      const actual = await db.collection("Servicios").doc(String(id)).get();
+      if (actual.exists && String((actual.data() || {}).uid_taller || "") !== String(uid_taller || "")) {
+        return res.status(403).send({ message: "Ese servicio es de otro negocio.", codigo: "SIN_PERMISO" });
+      }
+    }
 
     const serviceData = {
       categoria,
@@ -3569,6 +3558,11 @@ const deleteService = async (req, res) => {
     // conocer el id del servicio.
     if (!esStaff(req.sesion) && !esTallerDe(req.sesion, serviceData)) {
       if (negar(req, res, "servicio de otro taller")) return;
+    }
+    // Igual que al editar: el certificador solo borra un servicio del negocio
+    // que indica (el que pasó el control de alcance).
+    if (esCertificador(req.sesion) && String(serviceData.uid_taller || "") !== String(uid_taller || "")) {
+      return res.status(403).send({ message: "Ese servicio es de otro negocio.", codigo: "SIN_PERMISO" });
     }
     // El cupo se devuelve al dueño real del servicio, no al que diga el body.
     const ownerUid = serviceData.uid_taller || uid_taller;

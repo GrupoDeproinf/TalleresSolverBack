@@ -180,7 +180,7 @@ const ok = (c, m, x) => { process.stdout.write(`${c ? '✔' : '✘'} ${m}\n`); i
   ok(datos.Usuarios.t2.subscripcion_actual.status === 'Aprobado' && datos.Servicios.s2.estatus === true, 'el otro taller no se toca', datos.Usuarios.t2);
 
   reiniciar();
-  x = await llamar('POST', '/ReportarPagoData', 'cert', pago('t1'));
+  x = await llamar('POST', '/ReportarPagoData', 'jefe', pago('t1'));
   ok(x.status === 201 && Object.values(datos.Subscripciones).length === 1, 'el personal puede registrar el pago de un taller', x);
 
   reiniciar();
@@ -188,7 +188,7 @@ const ok = (c, m, x) => { process.stdout.write(`${c ? '✔' : '✘'} ${m}\n`); i
   ok(x.status === 200 && !datos.Servicios.s1 && !!datos.Servicios.s2, 'un taller borra su propio servicio y solo ese', { x, servicios: Object.keys(datos.Servicios) });
 
   reiniciar();
-  x = await llamar('POST', '/deleteService', 'cert', { id: 's2', uid_taller: 't2' });
+  x = await llamar('POST', '/deleteService', 'jefe', { id: 's2', uid_taller: 't2' });
   ok(x.status === 200 && !datos.Servicios.s2 && !!datos.Servicios.s1, 'el personal puede borrar un servicio', x);
 
   [console.log, console.warn, console.error] = g;
