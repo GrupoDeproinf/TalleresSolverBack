@@ -640,6 +640,22 @@ const saveOrUpdateVehiculo = async (req, res) => {
       trimestres_fecha_vencimiento: vehiculoValueToTimestamp(trimestres_fecha_vencimiento),
     };
 
+    // Serial N.I.V. (app 1.4.15+). Solo se toca si llega en el envío: una
+    // versión anterior de la app, que no lo conoce, no lo borra al editar.
+    // Clave ausente: se conserva. Texto vacío: se borra. Texto que no es un
+    // serial válido: se rechaza sin cambiar nada.
+    if (typeof body.vehiculo_niv === "string") {
+      if (body.vehiculo_niv.trim() === "") {
+        docData.vehiculo_niv = "";
+      } else {
+        const serial = require("./documentoVehiculo").limpiarSerial(body.vehiculo_niv);
+        if (!serial) {
+          return res.status(400).json({ error: "El serial NIV debe tener entre 5 y 25 letras o números." });
+        }
+        docData.vehiculo_niv = serial;
+      }
+    }
+
     if (isCreate) {
       const newRef = await vehiculosRef.add(docData);
       const vehicleId = newRef.id;
