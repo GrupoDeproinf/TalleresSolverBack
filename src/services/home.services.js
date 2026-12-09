@@ -145,6 +145,16 @@ const enriquecerServiciosConPuntuacion = async (items) => {
   );
 };
 
+/**
+ * uids_categoria del cuerpo: undefined si no llega (sin filtro de grupo),
+ * la lista limpia (0 a 30 textos, sin repetidos) o null si no es válida.
+ */
+const listaDeCategorias = (v) => {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.length > 30 || !v.every((x) => typeof x === "string")) return null;
+  return [...new Set(v.map((x) => x.trim()).filter(Boolean))];
+};
+
 const getServiciosPaginados = async (req, res) => {
   try {
     const {
@@ -152,6 +162,7 @@ const getServiciosPaginados = async (req, res) => {
       pageSize = 10,
       filter: filterNombre = "",
       uid_categoria,
+      uids_categoria,
       id,
       latitude,
       longitude,
@@ -159,6 +170,16 @@ const getServiciosPaginados = async (req, res) => {
 
     const page = Math.max(1, parseInt(pageIndex, 10) || 1);
     const size = Math.max(1, Math.min(100, parseInt(pageSize, 10) || 10));
+
+    // Filtro por grupo (app 1.4.15+): lista de categorías. Una lista vacía es
+    // un grupo sin categorías: no hay servicios (no se quita el filtro).
+    const grupoCategorias = listaDeCategorias(uids_categoria);
+    if (grupoCategorias === null) {
+      return res.status(400).send("uids_categoria debe ser una lista de hasta 30 textos.");
+    }
+    if (grupoCategorias && grupoCategorias.length === 0) {
+      return res.status(200).json({ data: [], totalCount: 0, pageIndex: page, pageSize: size });
+    }
     const filterStr =
       typeof filterNombre === "string" ? filterNombre.trim().toLowerCase() : "";
 
@@ -168,7 +189,9 @@ const getServiciosPaginados = async (req, res) => {
 
     let query = db.collection("Servicios").where("estatus", "==", true);
 
-    if (uid_categoria && typeof uid_categoria === "string" && uid_categoria.trim() !== "") {
+    if (grupoCategorias) {
+      query = query.where("uid_categoria", "in", grupoCategorias);
+    } else if (uid_categoria && typeof uid_categoria === "string" && uid_categoria.trim() !== "") {
       query = query.where("uid_categoria", "==", uid_categoria);
     }
 
@@ -539,19 +562,22 @@ const getSubscriptionsById = async (req, res) => {
 
 const getProductsByCategory = async (req, res) => {
   try {
-    const { uid_categoria } = req.body;
+    const { uid_categoria, uids_categoria } = req.body || {};
 
-    if (!uid_categoria || typeof uid_categoria !== "string" || uid_categoria.trim() === "") {
-      // return res.status(400).json({
-      //   error: "uid_categoria es requerido y debe ser un string no vacío.",
-      // });
+    // Por grupo (app 1.4.15+) o por una categoría (apps anteriores).
+    const grupoCategorias = listaDeCategorias(uids_categoria);
+    if (grupoCategorias === null) {
+      return res.status(400).json({ error: "uids_categoria debe ser una lista de hasta 30 textos." });
+    }
+    if (grupoCategorias && grupoCategorias.length === 0) return res.status(200).json([]);
+    if (!grupoCategorias && (!uid_categoria || typeof uid_categoria !== "string" || uid_categoria.trim() === "")) {
       return res.status(200).json([]);
     }
 
     // 1️⃣ Consulta de productos por categoría
     const querySnapshot = await db
       .collection("Servicios")
-      .where("uid_categoria", "==", uid_categoria.trim())
+      .where("uid_categoria", grupoCategorias ? "in" : "==", grupoCategorias || uid_categoria.trim())
       .where("estatus", "==", true)
       .get();
 
@@ -571,18 +597,21 @@ const getProductsByCategory = async (req, res) => {
     const tallerIds = [...new Set(products.map(p => p.uid_taller))]; // evita duplicados
 
     // 3️⃣ Traer solo talleres aprobados que estén en esos IDs
-    const talleresSnapshot = await db
-      .collection("Usuarios")
-      .where("status", "==", "Aprobado")
-      .where("typeUser", "==", "Taller")
-      .where("uid", "in", tallerIds)
-      .get();
-
+    //    Firestore admite como máximo 30 valores en "in": se pide por tandas.
+    //    (Antes, con más de 30 talleres, la consulta fallaba y la lista salía vacía.)
     const talleresMap = {};
-    talleresSnapshot.forEach(doc => {
-      // Ruta pública: sin token de notificaciones ni otros campos privados.
-      talleresMap[doc.data().uid] = { id: doc.id, ...limpiarUsuarioPublico(doc.data(), req.sesion, doc.id) };
-    });
+    for (let i = 0; i < tallerIds.length; i += 30) {
+      const talleresSnapshot = await db
+        .collection("Usuarios")
+        .where("status", "==", "Aprobado")
+        .where("typeUser", "==", "Taller")
+        .where("uid", "in", tallerIds.slice(i, i + 30))
+        .get();
+      talleresSnapshot.forEach(doc => {
+        // Ruta pública: sin token de notificaciones ni otros campos privados.
+        talleresMap[doc.data().uid] = { id: doc.id, ...limpiarUsuarioPublico(doc.data(), req.sesion, doc.id) };
+      });
+    }
 
     // 4️⃣ Combinar producto con taller y filtrar solo productos con talleres aprobados
     const productsWithTaller = products

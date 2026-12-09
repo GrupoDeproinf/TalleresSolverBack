@@ -5,6 +5,11 @@
 // Para que los conductores lo sigan encontrando, cada área se relaciona con
 // las categorías que ya existen en el panel (colección Categorias): al
 // registrarse, el negocio queda asociado a esas categorías.
+//
+// Requerimiento «Negocios 1» (opción 1): el conductor ve estas mismas áreas
+// (grupos) en la app, no las categorías del panel. Cada categoría pertenece a
+// UN solo grupo (ver grupoDeCategoria); el filtro por grupo busca en todas
+// sus categorías. Los servicios no se mueven.
 
 const { db } = require('../firebase');
 
@@ -162,7 +167,47 @@ const CATALOGO = [
     servicios: ['Mantenimiento de motos', 'Mecánica de motos', 'Frenos de motos', 'Electricidad de motos', 'Cauchos de motos'],
     relacionadas: ['motos'],
   },
+  {
+    // Para el taller de mecánica en general: la categoría «Mecanica» del
+    // panel (un tercio de los servicios publicados) no se puede repartir
+    // entre los demás grupos.
+    id: 'mecanica_general',
+    nombre: 'Mecánica general',
+    icono: 'wrench',
+    servicios: ['Mecánica general', 'Mecánica ligera', 'Diagnóstico general', 'Revisión general', 'Soldadura vehicular'],
+    relacionadas: ['mecanica'],
+  },
 ];
+
+const ID_GRUPOS = new Set(CATALOGO.map((g) => g.id));
+const GRUPO_POR_DEFECTO = 'mecanica_general';
+
+// Grupo de cada categoría del panel que existía al hacer el cambio (id del
+// documento en Categorias → id del grupo). Una categoría puede llevar su
+// propio campo `grupo` (texto con el id) y entonces manda ese.
+const GRUPO_POR_CATEGORIA = {
+  UcCj4RBHroywiN2SSc4W: 'mantenimiento', // Cambio de Aceite
+  gLaeefFG7tlqMANTYDw7: 'frenos', // SERVICIO DE FRENOS
+  '4wUydb5AmzeAPfWLwpWs': 'suspension', // Neumaticos y Rines
+  '9WqqDOUq6xdKAvP5e5Yi': 'suspension', // Tren Delantero
+  bR8M6tnogRGlcHpQsedZ: 'suspension', // Servicio de Dirección y Suspensión
+  '8nHYjpkYdcbzwPSZ66II': 'electrico', // Revision y reparación de ECU
+  Px5E0zYsK31KmOhaDFVr: 'electrico', // Alarmas y GPS
+  RN6RoOskCnKsH9v3ZzkI: 'electrico', // Electroauto
+  VCRSxAQmlnJCyZ0OKBVs: 'electrico', // ESCANEO AUTOMOTRIZ
+  G9JEvhywOixtQ26H0k2h: 'climatizacion', // Aire Acondicionado
+  '80RxtiQscVPRHOC7DhqI': 'motor', // Radiadores
+  '87G16vobjLLFnl2YVUbG': 'motor', // Metalmecanica
+  ElndmXGHV8pql0d7pJxY: 'motor', // Limpieza de Inyectores
+  gXwMtj6OfL5yUOwqLo58: 'escape', // Silenciadores y tubos de escape
+  fOSmGfloqBAhm8BM1D3h: 'latoneria', // Latoneria y Pintura
+  t1CVJLrXrDKTq06CrVEL: 'autolavado', // Autolavado
+  umi4TXIlkADXB2ekDKAZ: 'tapiceria', // Tapiceria Automotriz
+  goQi0fsot8jO3hHoR1K6: 'vidrios', // Parabrisas
+  p5geSGdbPscb6IJZMJgS: 'gas', // GAS
+  HXcsZNhN2IWGzTyibdvx: 'motos', // Taller de Motos
+  ywC3y3IwHtb8dxzDzI3Q: 'mecanica_general', // Mecanica
+};
 
 const sinAcentos = (v) =>
   String(v || '')
@@ -180,29 +225,71 @@ const categoriasActivas = async () => {
     categorias: snap.docs
       .map((d) => ({ uid: d.id, ...(d.data() || {}) }))
       .filter((c) => c.estatus !== false && String(c.nombre || '').trim())
-      .map((c) => ({ uid: c.uid, nombre: String(c.nombre).trim() })),
+      .map((c) => ({
+        uid: c.uid,
+        nombre: String(c.nombre).trim(),
+        grupo: typeof c.grupo === 'string' ? c.grupo.trim() : '',
+        imagen: typeof c.imageUrl === 'string' && /^https:\/\//.test(c.imageUrl) ? c.imageUrl : '',
+      })),
   };
   return cache.categorias;
 };
 
-/** Categorías del panel que corresponden a un área del catálogo. */
+/** ¿El nombre de la categoría coincide con las palabras del grupo? */
+const coincideTexto = (grupo, categoria) => {
+  // Coincide al comienzo de una palabra: "mecanica" no debe tomar "Metalmecanica".
+  const n = ` ${sinAcentos(categoria.nombre)}`;
+  return (grupo.relacionadas || []).some((r) => n.includes(` ${r}`) || (r === 'metalmecanica' && n.includes(r)));
+};
+
+/**
+ * El único grupo de una categoría. Manda su campo `grupo` si es válido; si
+ * no, la tabla de arriba; si es una categoría nueva, el primer grupo cuyas
+ * palabras coincidan; y si ninguno, «Mecánica general». Función pura.
+ */
+const grupoDeCategoria = (categoria) => {
+  if (!categoria) return GRUPO_POR_DEFECTO;
+  if (ID_GRUPOS.has(categoria.grupo)) return categoria.grupo;
+  if (GRUPO_POR_CATEGORIA[categoria.uid]) return GRUPO_POR_CATEGORIA[categoria.uid];
+  const g = CATALOGO.find((x) => coincideTexto(x, categoria));
+  return g ? g.id : GRUPO_POR_DEFECTO;
+};
+
+/** Categorías del panel que pertenecen a un área del catálogo. */
 const categoriasDeGrupo = (grupo, categorias) =>
-  categorias.filter((c) => {
-    // Coincide al comienzo de una palabra: "mecanica" no debe tomar "Metalmecanica".
-    const n = ` ${sinAcentos(c.nombre)}`;
-    return (grupo.relacionadas || []).some((r) => n.includes(` ${r}`) || r === 'metalmecanica' && n.includes(r));
-  });
+  categorias.filter((c) => grupoDeCategoria(c) === grupo.id);
+
+/**
+ * Categoría con la que se crea un servicio de ese grupo (formulario ya
+ * elegido). Un grupo sin categoría propia (p. ej. «Caja y embrague») usa la
+ * de «Mecánica general».
+ */
+const categoriaParaServicios = (grupo, categorias) => {
+  const propias = categoriasDeGrupo(grupo, categorias);
+  if (propias.length) return propias[0];
+  return categorias.find((c) => grupoDeCategoria(c) === GRUPO_POR_DEFECTO) || null;
+};
 
 /** Catálogo con las categorías del panel ya resueltas. */
 const catalogoResuelto = async () => {
   const categorias = await categoriasActivas().catch(() => []);
-  return CATALOGO.map((g) => ({
-    id: g.id,
-    nombre: g.nombre,
-    icono: g.icono,
-    servicios: g.servicios,
-    categorias: categoriasDeGrupo(g, categorias),
-  }));
+  return CATALOGO.map((g) => {
+    const propias = categoriasDeGrupo(g, categorias).map(({ uid, nombre }) => ({ uid, nombre }));
+    const sugerida = categoriaParaServicios(g, categorias);
+    return {
+      id: g.id,
+      nombre: g.nombre,
+      icono: g.icono,
+      servicios: g.servicios,
+      // Las apps anteriores toman la primera de `categorias` para el
+      // formulario: a un grupo sin categoría propia se le da la sugerida.
+      categorias: propias.length ? propias : sugerida ? [{ uid: sugerida.uid, nombre: sugerida.nombre }] : [],
+      // Filtro del conductor (app 1.4.15+): solo las categorías propias.
+      uids_categoria: propias.map((c) => c.uid),
+      // Foto de la tarjeta en la pestaña Categorías: la de su primera categoría.
+      imagen: ([...categoriasDeGrupo(g, categorias), sugerida].find((c) => c && c.imagen) || {}).imagen || '',
+    };
+  });
 };
 
 /** GET /api/usuarios/catalogoServicios  (pública: se usa en el registro) */
@@ -244,14 +331,19 @@ const categoriasDeEspecialidades = async (especialidades) => {
   const categorias = await categoriasActivas().catch(() => []);
   const grupos = new Set(especialidades.map((e) => e.grupo));
   const porUid = new Map();
-  CATALOGO.filter((g) => grupos.has(g.id)).forEach((g) =>
-    categoriasDeGrupo(g, categorias).forEach((c) => porUid.set(c.uid, c)),
-  );
+  CATALOGO.filter((g) => grupos.has(g.id)).forEach((g) => {
+    const propias = categoriasDeGrupo(g, categorias);
+    const lista = propias.length ? propias : [categoriaParaServicios(g, categorias)].filter(Boolean);
+    lista.forEach((c) => porUid.set(c.uid, { uid: c.uid, nombre: c.nombre }));
+  });
   return [...porUid.values()];
 };
 
 module.exports = {
   CATALOGO,
+  GRUPO_POR_CATEGORIA,
+  grupoDeCategoria,
+  categoriasDeGrupo,
   obtenerCatalogo,
   catalogoResuelto,
   limpiarEspecialidades,
