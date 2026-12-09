@@ -22,6 +22,7 @@
 
 const { admin, db } = require('../firebase');
 const { fichaDeCuenta } = require('../services/fichaDeCuenta');
+const { esCertificador, motivoFueraDeAlcance } = require('../services/alcanceCertificador');
 
 const MODO = String(process.env.AUTH_MODE || 'report').toLowerCase();
 
@@ -336,12 +337,33 @@ const reglaSendNotification = async (req, sesion) => {
 // Datos de otro usuario que nunca deben salir a terceros.
 const CAMPOS_PRIVADOS = ['token', 'password', 'fcmToken', 'certificador_key', 'idToken'];
 
+// Rutas en las que el certificador puede actuar también sobre el negocio que
+// él mismo aprobó (cargarle servicios tras aprobar). En las demás, solo sobre
+// los pendientes de su zona.
+const RUTAS_CERT_APROBADO_PROPIO = new Set(['/usuarios/saveOrUpdateService']);
+
 // ── Middleware ──────────────────────────────────────────────────────────────
 const motivoBloqueo = async (regla, req, sesion) => {
   if (regla === P) return null;
   if (regla && regla.custom === 'asociarPlan') return reglaAsociarPlan(req, sesion);
   if (regla && regla.custom === 'sendNotification') return reglaSendNotification(req, sesion);
   if (!sesion) return 'Requiere sesión';
+  // El certificador es personal, pero sobre cuentas ajenas solo actúa en los
+  // negocios de su alcance (services/alcanceCertificador.js). El resto de la
+  // cartera —negocios aprobados por otros, rechazados, conductores— no es
+  // suyo. Su propia cuenta sí.
+  if (esCertificador(sesion) && regla && regla.owner) {
+    const b = req.body || {};
+    const valores = regla.owner.map(c => b[c]).filter(v => v != null && v !== '');
+    if (valores.some(v => typeof v !== 'string')) return `Dueño inválido (${regla.owner.join('/')})`;
+    if (!valores.length) return `Falta el dueño (${regla.owner.join('/')})`;
+    for (const v of valores) {
+      if (v === sesion.uid || v === sesion.uidAuth) continue;
+      const motivo = await motivoFueraDeAlcance(sesion, v, { aprobadoPropio: RUTAS_CERT_APROBADO_PROPIO.has(rutaDe(req)) });
+      if (motivo) return motivo;
+    }
+    return null;
+  }
   if (esStaff(sesion)) return null;
   if (regla === ADMIN) return 'Solo personal de Solvers';
   if (regla && regla.owner) {
