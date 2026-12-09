@@ -23,6 +23,7 @@
 const { admin, db } = require('../firebase');
 const { fichaDeCuenta } = require('../services/fichaDeCuenta');
 const { esCertificador, motivoFueraDeAlcance } = require('../services/alcanceCertificador');
+const { esRutaSensible } = require('../services/archivosPrivados');
 
 const MODO = String(process.env.AUTH_MODE || 'report').toLowerCase();
 
@@ -443,12 +444,63 @@ const autenticacion = async (req, res, next) => {
   return next();
 };
 
-const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
-  if (!usuario || typeof usuario !== 'object') return usuario;
-  if (sesion && (esStaff(sesion) || sesion.uid === uidDueno)) return usuario;
-  const copia = { ...usuario };
-  CAMPOS_PRIVADOS.forEach(c => delete copia[c]);
+// Datos de la ficha que solo ven su dueño y el personal: documentos de
+// identidad y de verificación, y datos internos de la revisión. Antes la ficha
+// pública (getUserByUid, sin sesión) entregaba, por ejemplo, el enlace con
+// clave del documento del RIF de cada taller.
+const CAMPOS_SOLO_DUENO = [
+  'rifIdFiscal',
+  'permisoOperacion',
+  'rif_verificacion',
+  'cedula',
+  'nombres',
+  'selfieCedula',
+  'fotoEquipo',
+  'certificador_nombre',
+  'motivoRechazo',
+  'scheduled_visit',
+  'showModalKm',
+  'showMaintenancePopup',
+];
+const OCULTO_PUBLICO = new Set([...CAMPOS_PRIVADOS, ...CAMPOS_SOLO_DUENO]);
+
+/**
+ * Ruta del archivo dentro del almacenamiento a partir de un enlace de
+ * Firebase Storage (público o con clave), de cualquier bucket; '' si no es
+ * un enlace de almacenamiento. Función pura.
+ */
+const rutaDeAlmacenamiento = (v) => {
+  if (typeof v !== 'string') return '';
+  let m = v.match(/^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/]+\/o\/([^?#]+)/);
+  if (!m) m = v.match(/^https:\/\/storage\.googleapis\.com\/[^/]+\/([^?#]+)/);
+  if (!m) return '';
+  try {
+    return decodeURIComponent(m[1]);
+  } catch (e) {
+    return m[1];
+  }
+};
+const esEnlaceSensible = (v) => esRutaSensible(rutaDeAlmacenamiento(v));
+
+/** Copia sin campos ocultos ni enlaces a archivos sensibles, a cualquier profundidad. Pura. */
+const vistaPublica = (v) => {
+  if (Array.isArray(v)) return v.filter((x) => !esEnlaceSensible(x)).map((x) => vistaPublica(x));
+  if (!v || typeof v !== 'object' || typeof v.toDate === 'function' || Object.getPrototypeOf(v) !== Object.prototype) return v;
+  const copia = {};
+  Object.keys(v).forEach((k) => {
+    if (OCULTO_PUBLICO.has(k)) return;
+    // Rutas internas para borrar archivos viejos (fotoFrenteTallerTodelete…).
+    if (/Todelete$/i.test(k)) return;
+    if (esEnlaceSensible(v[k])) return;
+    copia[k] = vistaPublica(v[k]);
+  });
   return copia;
 };
 
-module.exports = { autenticacion, debeBloquear, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS, RUTAS_SIEMPRE_ENFORCE };
+const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
+  if (!usuario || typeof usuario !== 'object') return usuario;
+  if (sesion && (esStaff(sesion) || sesion.uid === uidDueno)) return usuario;
+  return vistaPublica(usuario);
+};
+
+module.exports = { autenticacion, debeBloquear, limpiarUsuarioPublico, quitarCamposPrivados, esStaff, POLITICA, MODO, CAMPOS_PRIVADOS, CAMPOS_SOLO_DUENO, RUTAS_SIEMPRE_ENFORCE, rutaDeAlmacenamiento };
