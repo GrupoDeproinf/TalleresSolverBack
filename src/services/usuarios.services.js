@@ -4998,16 +4998,53 @@ const ReportarPagoData = async (req, res) => {
     SelectedBanco,
     SelectedBancoDestino,
     nombre_taller,
-    base64
+    base64,
+    id_intento
   } = req.body;
 
   try {
     const userId = uid;
     const timestamp = new Date().toISOString(); // Generar la fecha y hora actuales
 
+    // Reporte repetido del mismo intento (la app reenvía tras quedarse sin
+    // respuesta): se contesta como guardado, sin crear otro ni subir de nuevo
+    // el comprobante. Ver services/reportePago.js.
+    const reportePago = require('./reportePago');
+    const intento = reportePago.intentoDe(id_intento);
+    const huella = intento ? reportePago.huellaDe(req.body) : null;
+    const responderIntentoExistente = (previoData) => {
+      const guardada = previoData && previoData.huella_reporte;
+      if (guardada && guardada !== huella) {
+        return res.status(409).send({
+          message: 'Este reporte ya se había registrado con los datos que enviaste primero. Si necesitas corregir algo, escríbenos.',
+          distinto: true,
+        });
+      }
+      return res.status(201).send({ message: "Suscripción guardada con éxito.", repetido: true });
+    };
+    const refIntento = intento && userId
+      ? db.collection('Subscripciones').doc(reportePago.idDocumento(userId, intento))
+      : null;
+    if (refIntento) {
+      let previo;
+      try {
+        previo = await refIntento.get();
+      } catch (e) {
+        console.error('ReportarPagoData: no se pudo revisar el intento:', e && e.message);
+        return res.status(503).send({ message: 'No pudimos verificar tu reporte. Intenta de nuevo en un momento.' });
+      }
+      if (previo.exists) {
+        return responderIntentoExistente(previo.data());
+      }
+    }
+
     let imageUrl = '';
+    let comprobanteSubido = '';
     if (base64 && base64.trim() !== '') {
-      const newFileName = `paymentcommitment/${paymentMethod}_${userId}_${timestamp}.jpg`;
+      // Nombre único aunque lleguen dos envíos del mismo intento en el mismo
+      // milisegundo: borrar el del que pierde nunca toca el del que gana.
+      const newFileName = `paymentcommitment/${paymentMethod}_${userId}_${timestamp}${intento ? `_${intento}_${require('crypto').randomUUID().slice(0, 8)}` : ''}.jpg`;
+      comprobanteSubido = newFileName;
       const buffer = Buffer.from(base64, 'base64');
       // Comprobante: privado, con enlace de descarga con clave.
       imageUrl = await subirArchivoPrivado(newFileName, buffer, 'image/jpeg');
@@ -5039,12 +5076,15 @@ const ReportarPagoData = async (req, res) => {
       // de los montos (subtotal, IVA, total y Bs) de ese día.
       fecha_registro: admin.firestore.Timestamp.now(),
       ...(await require('./tasaBcv').fotoParaPago(amount)),
+      ...(intento ? { id_intento: intento, huella_reporte: huella } : {}),
     };
 
     // Un mismo pago no se registra dos veces: si el taller ya tiene uno por
     // aprobar con la misma referencia, o uno igual enviado hace menos de dos
     // minutos (doble toque en "Enviar"), se responde bien sin crear otro.
-    try {
+    // Con intento no hace falta: el id del documento ya lo garantiza, y así
+    // dos pagos distintos del mismo plan en poco tiempo no se confunden.
+    if (!refIntento) try {
       const previos = await db.collection('Subscripciones').where('taller_uid', '==', userId).get();
       const ref = String(cod_ref == undefined ? '' : cod_ref).trim();
       const repetido = previos.docs.some((d) => {
@@ -5064,7 +5104,36 @@ const ReportarPagoData = async (req, res) => {
       console.error('ReportarPagoData: no se pudo revisar duplicados:', e && e.message);
     }
 
-    // Guardar en la colección Subscripciones
+    // Guardar en la colección Subscripciones. Con intento, create() falla si
+    // otro envío del mismo intento se adelantó: se responde como repetido.
+    if (refIntento) {
+      // Todo o nada: el pago, el plan actual del taller y sus servicios
+      // apagados se escriben juntos. Así un reenvío nunca encuentra un pago
+      // guardado a medias.
+      const serviciosDelTaller = await db.collection('Servicios').where('uid_taller', '==', userId).get();
+      const lote = db.batch();
+      lote.create(refIntento, subscripcionData);
+      lote.update(db.collection('Usuarios').doc(userId), { subscripcion_actual: subscripcionData });
+      serviciosDelTaller.forEach((doc) => lote.update(doc.ref, { estatus: false }));
+      try {
+        await lote.commit();
+      } catch (e) {
+        if (!reportePago.yaExiste(e)) throw e;
+        // Ya hay un pago con este intento: otro envío se adelantó, o este mismo
+        // lote se aplicó y se perdió su confirmación (reintento interno). El
+        // comprobante que subió este envío se borra solo si NO es el que quedó
+        // guardado en el pago; si no se puede leer el pago, no se borra nada.
+        let ganador = null;
+        try { ganador = (await refIntento.get()).data(); } catch (err) { /* se responde repetido */ }
+        const asociado = ganador && ganador.comprobante_pago ? ganador.comprobante_pago.comprobante : null;
+        if (comprobanteSubido && ganador && asociado !== imageUrl) {
+          bucket.file(comprobanteSubido).delete().catch(() => {});
+        }
+        return responderIntentoExistente(ganador);
+      }
+      return res.status(201).send({ message: "Suscripción guardada con éxito." });
+    }
+
     const subscripcionRef = await db.collection('Subscripciones').add(subscripcionData);
     const subscripcionId = subscripcionRef.id;
 
