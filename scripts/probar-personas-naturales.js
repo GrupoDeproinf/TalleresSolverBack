@@ -80,6 +80,11 @@ const aplicar = (obj, c) => {
 const refDe = (n, id) => ({
   id,
   get: async () => ({ id, exists: !!(datos[n] || {})[id], data: () => (datos[n] || {})[id] }),
+  create: async (c) => {
+    if ((datos[n] || {})[id]) { const e = new Error('6 ALREADY_EXISTS'); e.code = 6; throw e; }
+    (datos[n] = datos[n] || {})[id] = c;
+    if (crearYAgotar) { crearYAgotar = false; const e = new Error('4 DEADLINE_EXCEEDED'); e.code = 4; throw e; }
+  },
   update: async (c) => { datos[n][id] = aplicar(datos[n][id], c); },
   set: async (c, o) => { (datos[n] = datos[n] || {})[id] = o && o.merge ? aplicar(datos[n][id] || {}, c) : c; },
   delete: async () => { delete datos[n][id]; },
@@ -103,8 +108,16 @@ const admin = {
   firestore: Object.assign(() => db, { FieldValue: { delete: () => BORRAR, arrayUnion: (...v) => ({ __union: v }) }, FieldPath: { documentId: () => FP } }),
 };
 const subidas = [];
+let fallarSubida = 0;
+let saltarSubidas = 0; // deja pasar N subidas antes de aplicar fallarSubida
+let crearYAgotar = false; // create guarda y luego lanza DEADLINE_EXCEEDED
 const bucket = { name: B, getFiles: async () => [[]], file: (r) => ({
-  save: async (b, o) => { subidas.push({ r, o }); }, makePrivate: async () => {}, delete: async () => { borrados.push(r); },
+  save: async (b, o) => {
+    if (fallarSubida > 0 && saltarSubidas > 0) saltarSubidas -= 1;
+    else if (fallarSubida > 0) { fallarSubida -= 1; throw new Error('subida fallida simulada'); }
+    await new Promise((ok) => setImmediate(ok));
+    subidas.push({ r, o });
+  }, makePrivate: async () => {}, delete: async () => { borrados.push(r); },
   getSignedUrl: async (o) => [`https://firmado.test/${r}?vence=${o.expires}`],
 }) };
 require.cache[path.resolve(__dirname, '../src/firebase.js')] = { exports: { admin, db, bucket }, loaded: true, id: 'f' };
@@ -292,6 +305,67 @@ const ok = (c, m, x) => { console.log(`${c ? '✔' : '✘'} ${m}`); if (!c) { fa
   ok(r.status === 400, 'modalidad no válida: 400', r);
   r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'amb', serv('amb', { id: 'sAmbPanel', nombre_servicio: 'Aceite y filtro' }));
   ok(r.status < 300 && datos.Servicios.sAmbPanel.typeService === 'domicilio' && !('modalidad' in datos.Servicios.sAmbPanel), 'app anterior que edita un servicio: no le cambia la modalidad', datos.Servicios.sAmbPanel);
+
+  console.log('Servicios: crear con id_intento no duplica (U30)');
+  datos = nuevaBase();
+  const cuantos = () => Object.values(datos.Servicios || {}).filter((s) => s.nombre_servicio === 'Frenos' && s.uid_taller === 'loc').length;
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'serv-intento-1' }));
+  ok(r.status === 201 && cuantos() === 1 && !!datos.Servicios['serv_loc_serv-intento-1'] && r.data.service && r.data.service.id === 'serv_loc_serv-intento-1', 'primer guardado: se crea con el id del intento', r);
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'serv-intento-1' }));
+  ok(r.status === 201 && r.data.repetido === true && cuantos() === 1 && r.data.message === 'Servicio creado exitosamente', 'reintento del mismo intento: responde como creado y no duplica', r);
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'serv-intento-2' }));
+  ok(r.status === 201 && cuantos() === 2, 'otro intento (otro servicio igual a propósito): se crea', cuantos());
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: '../malo' }));
+  ok(r.status === 201, 'intento inválido: responde bien', r);
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'con_guion_bajo' }));
+  ok(r.status === 201 && !Object.keys(datos.Servicios).some((k) => k.includes('con_guion_bajo')), 'intento con «_»: se ignora (no puede chocar con el prefijo de otro servicio)', Object.keys(datos.Servicios));
+  ok(cuantos() === 4 && !Object.keys(datos.Servicios).some((k) => k.includes('malo')), 'intentos inválidos: se ignoran y se crea como antes', Object.keys(datos.Servicios));
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos' }));
+  ok(r.status === 201 && cuantos() === 5, 'sin intento (app anterior): como antes', cuantos());
+
+  datos = nuevaBase();
+  fallarSubida = 1;
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'con-fotos-1', images: ['QUJD', 'REVG'] }));
+  ok(r.status >= 500 && cuantos() === 0, 'si falla una foto antes de guardar: no queda servicio a medias', { r, n: cuantos() });
+  const borradosAntes = borrados.length;
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'con-fotos-1', images: ['QUJD', 'REVG'] }));
+  const sf = datos.Servicios['serv_loc_con-fotos-1'] || {};
+  ok(r.status === 201 && !r.data.repetido && cuantos() === 1 && Array.isArray(sf.service_image) && sf.service_image.length === 2 && /serv_loc_con-fotos-1_[0-9a-f-]{36}_2\.jpg$/.test(sf.service_image[1]), 'el reintento lo guarda completo, con sus 2 fotos', sf);
+  ok(borrados.length === borradosAntes, 'el reintento no borra nada del servicio guardado', borrados);
+
+  datos = nuevaBase();
+  borrados = [];
+  fallarSubida = 1; saltarSubidas = 1;
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'segunda-falla', images: ['QUJD', 'REVG'] }));
+  ok(r.status >= 500 && cuantos() === 0 && borrados.length === 1 && /serv_loc_segunda-falla_[0-9a-f-]{36}_1\.jpg$/.test(borrados[0]), 'si falla la segunda foto: no hay servicio y la primera foto ya subida se borra', { r, borrados });
+
+  datos = nuevaBase();
+  borrados = [];
+  crearYAgotar = true;
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'agotado-1', images: ['QUJD', 'REVG'] }));
+  const sa = datos.Servicios['serv_loc_agotado-1'] || {};
+  ok(r.status === 201 && cuantos() === 1 && sa.service_image && sa.service_image.length === 2 && borrados.length === 0, 'se guardó pero se perdió la confirmación (tiempo agotado): 201 y conserva sus 2 fotos', { r, borrados });
+  r = await L('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'agotado-1', images: ['QUJD', 'REVG'] }));
+  ok(r.status === 201 && r.data.repetido === true && cuantos() === 1 && borrados.length === 0 && datos.Servicios['serv_loc_agotado-1'].service_image.length === 2, 'el reintento responde repetido y no borra las fotos', { r, borrados });
+  datos = nuevaBase();
+  // Las dos llamadas comparten un solo silencio de la consola (L lo
+  // restauraría mal si se solapan).
+  const consola = [console.warn, console.error, console.log];
+  console.warn = () => {}; console.error = () => {}; console.log = () => {};
+  let a1; let a2;
+  try {
+    [a1, a2] = await Promise.all([
+      llamar('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'a-la-vez-1', images: ['QUFB', 'QUFC'] })),
+      llamar('/usuarios/saveOrUpdateService', U.saveOrUpdateService, 'loc', serv('loc', { nombre_servicio: 'Frenos', id_intento: 'a-la-vez-1', images: ['QkJB', 'QkJC'] })),
+    ]);
+  } finally {
+    [console.warn, console.error, console.log] = consola;
+  }
+  const sv = datos.Servicios['serv_loc_a-la-vez-1'] || {};
+  ok(a1.status === 201 && a2.status === 201 && cuantos() === 1 && [a1, a2].filter((x) => x.data.repetido).length === 1 && sv.service_image && sv.service_image.length === 2, 'dos envíos a la vez: un solo servicio, completo, y uno responde repetido', { a1: a1.data, a2: a2.data, n: cuantos() });
+  const prefijos = new Set(sv.service_image.map((u) => u.replace(/_\d+\.jpg$/, '')));
+  const borradasGanador = borrados.filter((b) => sv.service_image.some((u) => u.endsWith(b)));
+  ok(prefijos.size === 1 && borradasGanador.length === 0 && borrados.filter((b) => b.includes('a-la-vez-1')).length === 2, 'las fotos del servicio son todas de un mismo envío; las del otro se borran y las del guardado no', { fotos: sv.service_image, borrados });
 
   console.log('Registro de un negocio');
   datos = nuevaBase();

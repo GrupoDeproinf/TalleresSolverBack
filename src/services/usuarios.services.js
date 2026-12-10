@@ -3147,7 +3147,7 @@ const getSubcategoriesByCategoryUid = async (req, res) => {
 
 //     const getLastImageIndex = (id) => {
 //       return new Promise((resolve, reject) => {
-//         const prefix = `service_images/${id}`;
+//         const prefix = `service_images/${id}_`;
 //         bucket.getFiles({ prefix })
 //           .then(([files]) => {
 //             let maxIndex = 0;
@@ -3425,8 +3425,33 @@ const saveOrUpdateService = async (req, res) => {
       puntuacion,
       publicOrigin,
       images,
-      edit
+      edit,
+      id_intento
     } = req.body;
+
+    // U30: crear un servicio con `id_intento` (app 1.4.16) nunca lo duplica.
+    // La app crea el intento al abrir el formulario y lo reutiliza si vuelve a
+    // guardar (p. ej. tras perder la respuesta). El servicio se guarda con un
+    // id derivado del intento; si ya existe, se responde como creado.
+    // Sin «_» en el intento: así `service_images/<id>_` (borrado de fotos al
+    // editar) nunca alcanza las de otro servicio cuyo id empiece igual.
+    const intentoServicio = !id && typeof id_intento === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(id_intento) ? id_intento : null;
+    const refIntentoServicio = intentoServicio && uid_taller
+      ? db.collection("Servicios").doc(`serv_${String(uid_taller)}_${intentoServicio}`)
+      : null;
+    const responderServicioRepetido = (datos) => res.status(201).send({
+      message: "Servicio creado exitosamente",
+      repetido: true,
+      service: { ...(datos || {}), id: refIntentoServicio.id },
+    });
+    if (refIntentoServicio) {
+      const previo = await refIntentoServicio.get();
+      if (previo.exists) {
+        const p = previo.data() || {};
+        // Solo el mismo taller: el id lleva su uid, pero se confirma.
+        if (String(p.uid_taller || '') === String(uid_taller)) return responderServicioRepetido(p);
+      }
+    }
 
 
     // SEC-04: editar un servicio que ya existe solo puede su taller (o el
@@ -3515,7 +3540,7 @@ const saveOrUpdateService = async (req, res) => {
 
     const getLastImageIndex = (id) => {
       return new Promise((resolve, reject) => {
-        const prefix = `service_images/${id}`;
+        const prefix = `service_images/${id}_`;
         bucket.getFiles({ prefix })
           .then(([files]) => {
             let maxIndex = 0;
@@ -3558,7 +3583,7 @@ const saveOrUpdateService = async (req, res) => {
     };
 
     const deleteOldImages = async (id) => {
-      const prefix = `service_images/${id}`;
+      const prefix = `service_images/${id}_`;
       const [files] = await bucket.getFiles({ prefix });
 
       for (const file of files) {
@@ -3650,6 +3675,72 @@ const saveOrUpdateService = async (req, res) => {
           service: { id, ...serviceData },
         });
       }
+    } else if (refIntentoServicio) {
+      // Con intento: primero las fotos (con nombres fijos, así un reintento
+      // las sobrescribe en vez de sumar copias) y al final el servicio
+      // completo en una sola escritura atómica. Si el servicio existe, está
+      // completo; si algo falla antes, no queda nada y el reintento lo rehace.
+      // El cupo se recalcula con los datos reales (sincronizarCupo), sin
+      // sumar ni restar a mano, así un reintento no lo descuenta dos veces.
+      const idNuevo = refIntentoServicio.id;
+      // Cada envío sube sus fotos con nombres propios: un envío que llega
+      // segundo o que falla nunca toca las fotos del servicio guardado.
+      const envio = require('crypto').randomUUID();
+      const subidas = [];
+      const borrarSubidas = () => subidas.forEach((n) => bucket.file(n).delete().catch(() => {}));
+      const urls = [];
+      const fotos = Array.isArray(images) ? images : [];
+      try {
+        for (let i = 0; i < fotos.length; i++) {
+          const nombre = `service_images/${idNuevo}_${envio}_${i + 1}.jpg`;
+          await bucket.file(nombre).save(Buffer.from(fotos[i], 'base64'), {
+            metadata: { contentType: 'image/jpeg' },
+            public: true,
+            validation: 'md5',
+          });
+          subidas.push(nombre);
+          urls.push(`https://storage.googleapis.com/${bucket.name}/${nombre}`);
+        }
+      } catch (e) {
+        borrarSubidas();
+        throw e;
+      }
+      const completo = { ...serviceData, id: idNuevo, service_image: urls };
+      try {
+        await refIntentoServicio.create(completo);
+      } catch (e) {
+        // Se mira qué quedó guardado. Las fotos de este envío solo se borran
+        // si hay certeza de que el servicio guardado no las usa (ganó otro
+        // envío). Ante cualquier duda se conservan: un error ambiguo (p. ej.
+        // tiempo agotado) puede haber guardado el servicio igual.
+        let guardado = null;
+        try {
+          const snap = await refIntentoServicio.get();
+          guardado = snap.exists ? snap.data() || {} : null;
+        } catch (err) { /* sin certeza: no se borra nada */ }
+        if (!guardado) throw e; // no se sabe si quedó: se conserva todo y se pide reintentar
+        const usadas = new Set(guardado.service_image || []);
+        if (urls.length && urls.every((u) => usadas.has(u))) {
+          // Es este mismo envío: quedó guardado aunque se perdiera la confirmación.
+          await sincronizarCupo(uid_taller);
+          return res.status(201).send({
+            message: "Servicio creado exitosamente",
+            ...(avisoCupo ? { aviso: avisoCupo } : {}),
+            service: guardado,
+          });
+        }
+        // Otro envío del mismo intento terminó primero (o sin fotos no se
+        // distinguen): se responde con lo guardado y, si no usa ninguna foto
+        // de este envío, se borran las de este.
+        if (!urls.some((u) => usadas.has(u))) borrarSubidas();
+        return responderServicioRepetido(guardado);
+      }
+      await sincronizarCupo(uid_taller);
+      return res.status(201).send({
+        message: "Servicio creado exitosamente",
+        ...(avisoCupo ? { aviso: avisoCupo } : {}),
+        service: completo,
+      });
     } else {
       const newServiceRef = await db.collection("Servicios").add(serviceData);
       console.log("Servicio creado con ID:", newServiceRef.id);
@@ -3772,7 +3863,7 @@ const deleteService = async (req, res) => {
 
     // Borrar imágenes del servicio en Storage (best-effort, no bloquea el borrado).
     try {
-      const [files] = await bucket.getFiles({ prefix: `service_images/${id}` });
+      const [files] = await bucket.getFiles({ prefix: `service_images/${id}_` });
       for (const file of files) {
         await file.delete();
       }
