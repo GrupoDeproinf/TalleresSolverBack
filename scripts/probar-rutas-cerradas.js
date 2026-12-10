@@ -53,12 +53,32 @@ const refDe = (n, id) => ({
   get: async () => ({ id, exists: !!(datos[n] || {})[id], ref: refDe(n, id), data: () => (datos[n] || {})[id] }),
   update: async (c) => poner(n, id, c),
   set: async (c) => poner(n, id, c),
+  create: async (c) => { if ((datos[n] || {})[id]) { const e = new Error('6 ALREADY_EXISTS'); e.code = 6; throw e; } poner(n, id, c); },
   delete: async () => { delete datos[n][id]; },
 });
+// Transacción simple: lee, junta las escrituras y las aplica al final.
+const transaccion = async (fn) => {
+  const ops = [];
+  const tx = {
+    get: (x) => x.get(),
+    create: (r, c) => ops.push(() => r.create(c)),
+    update: (r, c) => ops.push(() => r.update(c)),
+    set: (r, c) => ops.push(() => r.set(c)),
+    delete: (r) => ops.push(() => r.delete()),
+  };
+  const out = await fn(tx);
+  for (const o of ops) await o();
+  return out;
+};
 const db = {
+  runTransaction: transaccion,
   collection: (n) => ({
     ...consulta(n),
-    doc: (id) => { if (typeof id !== 'string' || !id) throw new Error('id de documento inválido'); return refDe(n, id); },
+    doc: (id) => {
+      if (id === undefined) { sec += 1; return refDe(n, `nuevo${sec}`); }
+      if (typeof id !== 'string' || !id) throw new Error('id de documento inválido');
+      return refDe(n, id);
+    },
     add: async (c) => { sec += 1; const id = `nuevo${sec}`; poner(n, id, c); return refDe(n, id); },
   }),
   batch: () => {

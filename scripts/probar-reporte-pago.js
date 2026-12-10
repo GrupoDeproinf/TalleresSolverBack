@@ -34,7 +34,14 @@ const consulta = (n, f = []) => ({
     return { empty: docs.length === 0, size: docs.length, docs, forEach: (fn) => docs.forEach(fn) };
   },
 });
-const poner = (n, id, c) => { datos[n] = { ...(datos[n] || {}), [id]: { ...((datos[n] || {})[id] || {}), ...c } }; };
+const poner = (n, id, c) => {
+  const d = { ...((datos[n] || {})[id] || {}) };
+  // Campos con punto («subscripcion_actual.status») como en Firestore.
+  for (const [k, v] of Object.entries(c)) {
+    if (k.includes('.')) { const [a, b] = k.split('.'); d[a] = { ...(d[a] || {}), [b]: v }; } else d[k] = v;
+  }
+  datos[n] = { ...(datos[n] || {}), [id]: d };
+};
 const refDe = (n, id) => ({
   id,
   get: async () => {
@@ -51,26 +58,28 @@ const refDe = (n, id) => ({
 const db = {
   collection: (n) => ({
     ...consulta(n),
-    doc: (id) => refDe(n, id),
+    doc: (id) => { if (id === undefined) { sec += 1; return refDe(n, `auto${sec}`); } return refDe(n, id); },
     add: async (c) => { sec += 1; const id = `auto${sec}`; poner(n, id, c); return refDe(n, id); },
   }),
-  // Lote todo o nada: si un create choca o falla algo, no se escribe nada.
-  batch: () => {
+  // Transacción todo o nada: lee, junta las escrituras y las aplica al final;
+  // si un create choca o falla algo, no se escribe nada.
+  runTransaction: async (fn) => {
     const ops = [];
-    return {
+    const tx = {
+      get: (x) => x.get(),
       create: (r, c) => ops.push({ tipo: 'create', r, c }),
       update: (r, c) => ops.push({ tipo: 'update', r, c }),
-      commit: async () => {
-        await new Promise((ok) => setImmediate(ok));
-        if (fallarLote) throw new Error('fallo simulado del lote');
-        for (const o of ops) {
-          if (o.tipo === 'create' && (await o.r.get()).exists) { const e = new Error('6 ALREADY_EXISTS: Document already exists'); e.code = 6; throw e; }
-        }
-        for (const o of ops) await (o.tipo === 'create' ? o.r.create(o.c) : o.r.update(o.c));
-        // Se aplicó, pero el cliente reintenta y recibe «ya existe».
-        if (aplicarYFallar) { const e = new Error('6 ALREADY_EXISTS: Document already exists'); e.code = 6; throw e; }
-      },
     };
+    const out = await fn(tx);
+    await new Promise((ok) => setImmediate(ok));
+    if (fallarLote) throw new Error('fallo simulado del lote');
+    for (const o of ops) {
+      if (o.tipo === 'create' && (await o.r.get()).exists) { const e = new Error('6 ALREADY_EXISTS: Document already exists'); e.code = 6; throw e; }
+    }
+    for (const o of ops) await (o.tipo === 'create' ? o.r.create(o.c) : o.r.update(o.c));
+    // Se aplicó, pero el cliente reintenta y recibe «ya existe».
+    if (aplicarYFallar) { const e = new Error('6 ALREADY_EXISTS: Document already exists'); e.code = 6; throw e; }
+    return out;
   },
 };
 let reloj = Date.now();
@@ -164,6 +173,60 @@ const pagos = () => Object.values(datos.Subscripciones);
   await reportar({});
   x = await reportar({});
   ok(x.cuerpo.repetido === true && pagos().length === 1, 'efectivo igual en menos de 2 minutos: repetido', x);
+
+  process.stdout.write('U2: con plan vigente, reportar no quita el plan ni apaga servicios\n');
+  const futuro = ts(Date.now() + 10 * 864e5);
+  reiniciar();
+  datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Bronce', status: 'Aprobado', fecha_inicio: ts(Date.now() - 864e5), fecha_fin: futuro, cantidad_servicios: '3' };
+  x = await reportar({ id_intento: 'vigente-001', nombre: 'Plan Oro' });
+  let u = datos.Usuarios.t1;
+  ok(x.status === 201 && x.cuerpo.plan_vigente === true && u.subscripcion_actual.nombre === 'Plan Bronce' && u.subscripcion_actual.status === 'Aprobado' && datos.Servicios.s1.estatus === true, 'el plan sigue «Aprobado» y los servicios encendidos', { x, u, s1: datos.Servicios.s1 });
+  ok(pagos().filter((p) => p.status === 'Por Aprobar').length === 1 && u.pago_pendiente && u.pago_pendiente.uid === 'pago_t1_vigente-001' && u.pago_pendiente.nombre === 'Plan Oro' && u.pago_pendiente.metodo === 'Efectivo' && !('cedula' in u.pago_pendiente), 'el pago queda por aprobar y el negocio lo ve en pago_pendiente (sin datos personales)', u.pago_pendiente);
+  reiniciar();
+  datos.Usuarios.t1.subscripcion_actual = { nombre: 'GRATIS', status: 'Aprobado', fecha_inicio: null, fecha_fin: null, pendiente_inicio: true };
+  x = await reportar({});
+  ok(x.status === 201 && x.cuerpo.plan_vigente === true && datos.Usuarios.t1.subscripcion_actual.pendiente_inicio === true && datos.Servicios.s1.estatus === true, 'plan gratis por arrancar: tampoco se toca (app anterior, sin intento)', datos.Usuarios.t1);
+  reiniciar();
+  datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Bronce', status: 'Vencido', fecha_inicio: ts(Date.now() - 40 * 864e5), fecha_fin: ts(Date.now() - 10 * 864e5) };
+  x = await reportar({ id_intento: 'vencido-001' });
+  u = datos.Usuarios.t1;
+  ok(x.status === 201 && x.cuerpo.plan_vigente === false && u.subscripcion_actual.status === 'Por Aprobar' && u.subscripcion_actual.uid === 'pago_t1_vencido-001' && datos.Servicios.s1.estatus === false, 'sin plan vigente: como antes (plan «Por Aprobar», servicios apagados), ahora con el id del pago', u);
+  ok(!('comprobante_pago' in u.subscripcion_actual) && !('huella_reporte' in u.subscripcion_actual) && u.pago_pendiente.uid === 'pago_t1_vencido-001', 'la copia del plan actual ya no lleva el comprobante (cédula, teléfono, referencia)', u.subscripcion_actual);
+  reiniciar();
+  datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Bronce', status: 'Aprobado', fecha_inicio: ts(Date.now() - 31 * 864e5), fecha_fin: ts(Date.now() - 864e5) };
+  x = await reportar({ id_intento: 'vencio-ayer' });
+  ok(datos.Usuarios.t1.subscripcion_actual.status === 'Por Aprobar' && datos.Servicios.s1.estatus === false, 'aprobado pero con la fecha ya pasada: cuenta como vencido', datos.Usuarios.t1);
+
+  process.stdout.write('U2: el vencimiento automático no pisa un plan nuevo\n');
+  const vencer = U.__vencerPlanSiSigue;
+  ok(typeof vencer === 'function', 'vencerPlanSiSigue está disponible para la prueba');
+  if (typeof vencer === 'function') {
+    reiniciar();
+    const finViejo = ts(Date.now() - 864e5);
+    datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Bronce', status: 'Aprobado', fecha_inicio: ts(Date.now() - 31 * 864e5), fecha_fin: finViejo };
+    // Entre la lectura del job y su escritura, el panel aprobó un plan nuevo.
+    datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Oro', status: 'Aprobado', fecha_inicio: ts(Date.now()), fecha_fin: futuro };
+    let r = await vencer('t1', 'Aprobado', finViejo);
+    ok(r === false && datos.Usuarios.t1.subscripcion_actual.status === 'Aprobado' && datos.Servicios.s1.estatus === true, 'plan aprobado mientras corría el job: no se vence ni se apagan servicios', datos.Usuarios.t1);
+    datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Bronce', status: 'Aprobado', fecha_inicio: ts(Date.now() - 31 * 864e5), fecha_fin: finViejo };
+    r = await vencer('t1', 'Aprobado', finViejo);
+    ok(r === true && datos.Usuarios.t1.subscripcion_actual.status === 'Vencido' && datos.Servicios.s1.estatus === false && datos.Servicios.s1.lastActive === true, 'el mismo plan vencido: se vence y se apagan los servicios, como antes', { u: datos.Usuarios.t1, s1: datos.Servicios.s1 });
+    datos.Usuarios.t1.subscripcion_actual = { nombre: 'Plan Bronce', status: 'Aprobado', fecha_inicio: ts(Date.now() - 864e5), fecha_fin: futuro };
+    datos.Servicios.s1.estatus = true;
+    r = await vencer('t1', 'Aprobado', futuro);
+    ok(r === false && datos.Servicios.s1.estatus === true, 'un plan aún vigente: no se toca', r);
+    datos.Usuarios.t1.subscripcion_actual = { nombre: 'GRATIS', status: 'Aprobado', pendiente_inicio: true, fecha_inicio: ts(Date.now() - 31 * 864e5), fecha_fin: finViejo };
+    r = await vencer('t1', 'Aprobado', finViejo);
+    ok(r === false && datos.Usuarios.t1.subscripcion_actual.status === 'Aprobado' && datos.Servicios.s1.estatus === true, 'plan gratis por arrancar (pendiente_inicio) con fecha pasada: no se vence', datos.Usuarios.t1);
+  }
+
+  process.stdout.write('U2: lo que ven terceros\n');
+  const { limpiarUsuarioPublico } = require('../src/middlewares/auth');
+  const ficha = { nombre: 'T', pago_pendiente: { uid: 'p1' }, subscripcion_actual: { nombre: 'Plan', status: 'Por Aprobar', comprobante_pago: { cedula: '123', telefono: '0414' }, huella_reporte: 'h' } };
+  const publico = limpiarUsuarioPublico(ficha, { uid: 'otro' }, 't1');
+  ok(!('pago_pendiente' in publico) && !('comprobante_pago' in publico.subscripcion_actual) && !('huella_reporte' in publico.subscripcion_actual) && publico.subscripcion_actual.nombre === 'Plan', 'terceros no ven el pago en revisión ni el comprobante del plan', publico);
+  const dueno = limpiarUsuarioPublico(ficha, { uid: 't1' }, 't1');
+  ok(dueno.pago_pendiente && dueno.subscripcion_actual.comprobante_pago, 'el dueño sí lo ve', dueno);
 
   console.log = g[0]; console.error = g[1];
   process.stdout.write(fallos ? `\n${fallos} fallo(s)\n` : '\nTodo bien\n');

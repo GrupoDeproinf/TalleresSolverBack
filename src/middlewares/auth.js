@@ -463,6 +463,8 @@ const CAMPOS_SOLO_DUENO = [
   'scheduled_visit',
   'showModalKm',
   'showMaintenancePopup',
+  // Pago en revisión del negocio (U2): solo lo ve su dueño.
+  'pago_pendiente',
 ];
 const OCULTO_PUBLICO = new Set([...CAMPOS_PRIVADOS, ...CAMPOS_SOLO_DUENO]);
 
@@ -510,6 +512,12 @@ const limpiarUsuarioPublico = (usuario, sesion, uidDueno) => {
   }
   // Persona natural: su RIF es un dato personal.
   if (usuario.tipo_persona === 'natural') delete copia.rif;
+  // Copias antiguas del plan actual llevaban el comprobante del pago (cédula,
+  // teléfono, referencia): no se muestran a terceros.
+  if (copia.subscripcion_actual && typeof copia.subscripcion_actual === 'object') {
+    const { comprobante_pago, huella_reporte, ...plan } = copia.subscripcion_actual;
+    copia.subscripcion_actual = plan;
+  }
   return copia;
 };
 
