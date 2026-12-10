@@ -42,4 +42,50 @@ const huellaDe = (b) => {
   return crypto.createHash('sha256').update(JSON.stringify(partes)).digest('hex');
 };
 
-module.exports = { intentoDe, idDocumento, yaExiste, huellaDe };
+// ── U2: reportar un pago no quita el plan vigente ni apaga los servicios ──
+// (auditoría del 7 dic 2026). El pago queda «Por Aprobar» en Subscripciones
+// y el negocio lo ve en `pago_pendiente`; su plan sigue igual hasta que el
+// panel lo valide (el plan nuevo empieza al aprobar).
+
+/** Milisegundos de un Timestamp de Firestore, {_seconds}, Date o texto; NaN si no hay. */
+const msDe = (v) => {
+  if (!v) return NaN;
+  if (typeof v.toMillis === 'function') return v.toMillis();
+  if (typeof v.toDate === 'function') return v.toDate().getTime();
+  if (typeof v._seconds === 'number') return v._seconds * 1000;
+  if (typeof v.seconds === 'number') return v.seconds * 1000;
+  const n = new Date(v).getTime();
+  return Number.isFinite(n) ? n : NaN;
+};
+
+/**
+ * ¿El plan actual del negocio está vigente? Aprobado y con fecha de fin
+ * futura, o aprobado y esperando arrancar (plan gratis de un negocio que aún
+ * no se aprueba: `pendiente_inicio`).
+ */
+const planVigente = (sub, ahora = Date.now()) => {
+  if (!sub || typeof sub !== 'object' || sub.status !== 'Aprobado') return false;
+  if (sub.pendiente_inicio === true) return true;
+  const fin = msDe(sub.fecha_fin);
+  return Number.isFinite(fin) && fin > ahora;
+};
+
+/**
+ * Copia del pago que se pone como plan actual cuando el negocio NO tiene uno
+ * vigente (como antes), con el id del pago y sin los datos del comprobante
+ * (cédula, teléfono, referencia): el plan actual se ve desde otros perfiles.
+ */
+const copiaParaPlanActual = (pago, uidPago) => {
+  const { comprobante_pago, huella_reporte, ...resto } = pago || {};
+  return { ...resto, uid: uidPago };
+};
+
+/** Lo que el negocio ve de su pago en revisión (sin datos personales). */
+const resumenPendiente = (pago, uidPago) => ({
+  uid: uidPago,
+  nombre: (pago && pago.nombre) || '',
+  metodo: (pago && pago.comprobante_pago && pago.comprobante_pago.metodo) || '',
+  fecha_registro: (pago && pago.fecha_registro) || null,
+});
+
+module.exports = { intentoDe, idDocumento, yaExiste, huellaDe, msDe, planVigente, copiaParaPlanActual, resumenPendiente };

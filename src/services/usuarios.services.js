@@ -5104,57 +5104,60 @@ const ReportarPagoData = async (req, res) => {
       console.error('ReportarPagoData: no se pudo revisar duplicados:', e && e.message);
     }
 
-    // Guardar en la colección Subscripciones. Con intento, create() falla si
-    // otro envío del mismo intento se adelantó: se responde como repetido.
-    if (refIntento) {
-      // Todo o nada: el pago, el plan actual del taller y sus servicios
-      // apagados se escriben juntos. Así un reenvío nunca encuentra un pago
-      // guardado a medias.
-      const serviciosDelTaller = await db.collection('Servicios').where('uid_taller', '==', userId).get();
-      const lote = db.batch();
-      lote.create(refIntento, subscripcionData);
-      lote.update(db.collection('Usuarios').doc(userId), { subscripcion_actual: subscripcionData });
-      serviciosDelTaller.forEach((doc) => lote.update(doc.ref, { estatus: false }));
-      try {
-        await lote.commit();
-      } catch (e) {
-        if (!reportePago.yaExiste(e)) throw e;
-        // Ya hay un pago con este intento: otro envío se adelantó, o este mismo
-        // lote se aplicó y se perdió su confirmación (reintento interno). El
-        // comprobante que subió este envío se borra solo si NO es el que quedó
-        // guardado en el pago; si no se puede leer el pago, no se borra nada.
-        let ganador = null;
-        try { ganador = (await refIntento.get()).data(); } catch (err) { /* se responde repetido */ }
-        const asociado = ganador && ganador.comprobante_pago ? ganador.comprobante_pago.comprobante : null;
-        if (comprobanteSubido && ganador && asociado !== imageUrl) {
-          bucket.file(comprobanteSubido).delete().catch(() => {});
+    // Guardar el pago. Todo en una transacción (con o sin intento): el pago,
+    // el aviso de «pago en revisión» y, solo si el negocio NO tiene un plan
+    // vigente, el plan actual «Por Aprobar» y sus servicios apagados (como
+    // antes). Con un plan vigente no se toca ni el plan ni los servicios (U2):
+    // el plan nuevo empieza cuando el panel lo valida. El plan se lee dentro
+    // de la transacción, así una aprobación simultánea nunca queda pisada.
+    const pagoRef = refIntento || db.collection('Subscripciones').doc();
+    const usuarioRef = db.collection('Usuarios').doc(userId);
+    let resultado;
+    try {
+      resultado = await db.runTransaction(async (tx) => {
+        if (refIntento) {
+          const previo = await tx.get(refIntento);
+          if (previo.exists) return { existente: previo.data() || {} };
         }
-        return responderIntentoExistente(ganador);
-      }
-      return res.status(201).send({ message: "Suscripción guardada con éxito." });
+        const usuarioSnap = await tx.get(usuarioRef);
+        if (!usuarioSnap.exists) throw new Error('El negocio no existe.');
+        const actual = (usuarioSnap.data() || {}).subscripcion_actual;
+        const vigente = reportePago.planVigente(actual);
+        const servicios = vigente
+          ? null
+          : await tx.get(db.collection('Servicios').where('uid_taller', '==', userId));
+        tx.create(pagoRef, subscripcionData);
+        const cambios = { pago_pendiente: reportePago.resumenPendiente(subscripcionData, pagoRef.id) };
+        if (!vigente) cambios.subscripcion_actual = reportePago.copiaParaPlanActual(subscripcionData, pagoRef.id);
+        tx.update(usuarioRef, cambios);
+        if (servicios) servicios.forEach((doc) => tx.update(doc.ref, { estatus: false }));
+        return { vigente };
+      });
+    } catch (e) {
+      if (!refIntento || !reportePago.yaExiste(e)) throw e;
+      resultado = { existente: null };
     }
 
-    const subscripcionRef = await db.collection('Subscripciones').add(subscripcionData);
-    const subscripcionId = subscripcionRef.id;
-
-    // Guardar en el campo subscripcion_actual del documento en la colección Usuarios
-    await db
-      .collection('Usuarios')
-      .doc(userId)
-      .update({ subscripcion_actual: subscripcionData });
-
-    // Actualizar el campo estatus a false en los documentos de la colección Servicios donde uid_taller == userId
-    const serviciosSnapshot = await db.collection('Servicios').where('uid_taller', '==', userId).get();
-
-    const batch = db.batch();
-    serviciosSnapshot.forEach((doc) => {
-      batch.update(doc.ref, { estatus: false });
-    });
-
-    await batch.commit();
+    if (resultado.existente !== undefined) {
+      // Ya hay un pago con este intento: otro envío se adelantó, o este mismo
+      // se guardó y se perdió su confirmación. El comprobante que subió este
+      // envío se borra solo si NO es el que quedó en el pago; si no se puede
+      // leer el pago, no se borra nada.
+      let ganador = resultado.existente;
+      if (!ganador) {
+        try { ganador = (await refIntento.get()).data(); } catch (err) { /* se responde repetido */ }
+      }
+      const asociado = ganador && ganador.comprobante_pago ? ganador.comprobante_pago.comprobante : null;
+      if (comprobanteSubido && ganador && asociado !== imageUrl) {
+        bucket.file(comprobanteSubido).delete().catch(() => {});
+      }
+      return responderIntentoExistente(ganador);
+    }
 
     return res.status(201).send({
       message: "Suscripción guardada con éxito.",
+      // La app 1.4.16 lo usa para decir «tu plan actual sigue activo».
+      plan_vigente: resultado.vigente === true,
     });
 
   } catch (error) {
@@ -5367,6 +5370,38 @@ const getPlanesActivos3Days = async () => {
 
 
 
+/**
+ * Vence el plan de un negocio y apaga sus servicios solo si, releído dentro de
+ * una transacción, sigue siendo el mismo plan (mismo estado y misma fecha de
+ * fin) y sigue fuera de vigencia. Así el job nunca pisa un plan que el panel
+ * aprobó mientras corría (U2). Devuelve true si lo venció.
+ */
+const vencerPlanSiSigue = async (uidUsuario, estadoEsperado, fechaFinLeida) => {
+  if (!uidUsuario) return false;
+  const { msDe } = require('./reportePago');
+  const finLeido = msDe(fechaFinLeida);
+  const ref = db.collection("Usuarios").doc(uidUsuario);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const sub = snap.exists ? (snap.data() || {}).subscripcion_actual : null;
+    if (!sub || sub.status !== estadoEsperado) return false;
+    // Plan gratis que espera la aprobación del negocio para arrancar: no vence.
+    if (sub.pendiente_inicio === true) return false;
+    const inicio = msDe(sub.fecha_inicio);
+    const fin = msDe(sub.fecha_fin);
+    if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin !== finLeido) return false;
+    const ahora = Date.now();
+    if (!(ahora < inicio || ahora > fin)) return false;
+    const servicios = await tx.get(db.collection("Servicios").where("uid_taller", "==", uidUsuario));
+    tx.update(ref, { "subscripcion_actual.cantidad_servicios": 0, "subscripcion_actual.status": 'Vencido' });
+    servicios.forEach((doc) => {
+      // Solo agrega lastActive a los que estaban activos (true → false).
+      tx.update(doc.ref, doc.data().estatus === true ? { estatus: false, lastActive: true } : { estatus: false });
+    });
+    return true;
+  });
+};
+
 const getPlanesActivos = async () => {
   try {
     const result = await db.collection("Usuarios")
@@ -5400,28 +5435,11 @@ const getPlanesActivos = async () => {
       return console.log("No se encontraron usuarios con subscripción fuera de vigencia");
     }
 
-    // Actualizar subscripcion_actual.cantidad_servicios a 0 y estatus a false en "Servicios"
+    // Actualizar subscripcion_actual.cantidad_servicios a 0 y estatus a false en "Servicios".
+    // Se vuelve a leer cada plan dentro de una transacción (vencerPlanSiSigue):
+    // si entretanto el panel aprobó otro plan, no se toca.
     for (const usuario of usuariosFiltrados) {
-      const userRef = db.collection("Usuarios").doc(usuario.uid);
-      await userRef.update({ "subscripcion_actual.cantidad_servicios": 0, "subscripcion_actual.status": 'Vencido' });
-
-      const serviciosSnapshot = await db.collection("Servicios")
-        .where("uid_taller", "==", usuario.uid)
-        .get();
-
-      const batch = db.batch();
-      serviciosSnapshot.forEach(doc => {
-        const servicioRef = db.collection("Servicios").doc(doc.id);
-        const estabaActivo = doc.data().estatus === true;
-        // Solo agrega lastActive a los que estaban activos (true → false)
-        // Los que ya estaban en false no reciben ese campo
-        batch.update(servicioRef, estabaActivo
-          ? { estatus: false, lastActive: true }
-          : { estatus: false }
-        );
-      });
-
-      await batch.commit();
+      await vencerPlanSiSigue(usuario.uid, 'Aprobado', usuario.subscripcion_actual.fecha_fin);
     }
 
     console.log("Usuarios y servicios actualizados correctamente.");
@@ -5470,28 +5488,11 @@ const getPlanesVencidos = async () => {
       return console.log("No se encontraron usuarios con subscripción fuera de vigencia");
     }
 
-    // Actualizar subscripcion_actual.cantidad_servicios a 0 y estatus a false en "Servicios"
+    // Actualizar subscripcion_actual.cantidad_servicios a 0 y estatus a false en "Servicios".
+    // Se vuelve a leer cada plan dentro de una transacción (vencerPlanSiSigue):
+    // si entretanto el panel aprobó otro plan, no se toca.
     for (const usuario of usuariosFiltrados) {
-      const userRef = db.collection("Usuarios").doc(usuario.uid);
-      await userRef.update({ "subscripcion_actual.cantidad_servicios": 0, "subscripcion_actual.status": 'Vencido' });
-
-      const serviciosSnapshot = await db.collection("Servicios")
-        .where("uid_taller", "==", usuario.uid)
-        .get();
-
-      const batch = db.batch();
-      serviciosSnapshot.forEach(doc => {
-        const servicioRef = db.collection("Servicios").doc(doc.id);
-        const estabaActivo = doc.data().estatus === true;
-        // Solo agrega lastActive a los que estaban activos (true → false)
-        // Los que ya estaban en false no reciben ese campo
-        batch.update(servicioRef, estabaActivo
-          ? { estatus: false, lastActive: true }
-          : { estatus: false }
-        );
-      });
-
-      await batch.commit();
+      await vencerPlanSiSigue(usuario.uid, 'Vencido', usuario.subscripcion_actual.fecha_fin);
     }
 
     console.log("Usuarios y servicios actualizados correctamente.");
@@ -7180,6 +7181,8 @@ module.exports = {
   getPlanes,
   getMetodosPago,
   ReportarPagoData,
+  // Solo para las pruebas (scripts/probar-reporte-pago.js).
+  __vencerPlanSiSigue: vencerPlanSiSigue,
   saveSolicitud,
   getSolicitudesByUsuario,
   getSolicitudesByUsuarioAndStatus,
