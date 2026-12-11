@@ -39,7 +39,22 @@ const huellaDe = (b) => {
     txt(base.nombre),
     crypto.createHash('sha256').update(txt(base.base64)).digest('hex'),
   ];
+  // La moneda entra solo si la app la manda (1.4.16+): la huella de los
+  // reportes de versiones anteriores no cambia.
+  if (txt(base.monedaPago)) partes.push(txt(base.monedaPago).toUpperCase());
   return crypto.createHash('sha256').update(JSON.stringify(partes)).digest('hex');
+};
+
+// ── Moneda del monto reportado (decisión del 10 dic 2026) ──
+// En efectivo el negocio elige $ o Bs. Transferencia y Pago Móvil son en Bs;
+// Zelle y lo demás, en $. Las versiones anteriores no mandan `monedaPago`.
+const MONEDAS = new Set(['USD', 'VES']);
+const EN_BOLIVARES = new Set(['transferencia', 'pago móvil', 'pago movil']);
+const monedaDe = (b) => {
+  const base = b || {};
+  const pedida = txt(base.monedaPago).toUpperCase();
+  if (MONEDAS.has(pedida)) return pedida;
+  return EN_BOLIVARES.has(txt(base.paymentMethod).toLowerCase()) ? 'VES' : 'USD';
 };
 
 // ── U2: reportar un pago no quita el plan vigente ni apaga los servicios ──
@@ -88,4 +103,6 @@ const resumenPendiente = (pago, uidPago) => ({
   fecha_registro: (pago && pago.fecha_registro) || null,
 });
 
-module.exports = { intentoDe, idDocumento, yaExiste, huellaDe, msDe, planVigente, copiaParaPlanActual, resumenPendiente };
+module.exports = {
+  monedaDe,
+  intentoDe, idDocumento, yaExiste, huellaDe, msDe, planVigente, copiaParaPlanActual, resumenPendiente };

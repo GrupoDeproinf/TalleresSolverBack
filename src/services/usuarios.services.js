@@ -4102,6 +4102,8 @@ const filterTalleresCercanos = (talleres, userLat, userLng, radiusKm = 10, limit
     .slice(0, limit);
 };
 
+const MAX_SOLICITUDES_ABIERTAS = 3;
+
 const saveSolicitud = async (req, res) => {
   try {
     let {
@@ -4143,6 +4145,29 @@ const saveSolicitud = async (req, res) => {
       return res.status(400).json({
         error: "No puedes pedirle un servicio a tu propio taller.",
       });
+    }
+
+    // Hasta MAX_SOLICITUDES_ABIERTAS esperando presupuesto a la vez (decisión
+    // del dueño, 10 dic 2026; antes la app permitía una sola desde el botón
+    // central y ninguna regla desde las otras entradas). Tope suave: si no se
+    // puede contar, se deja pasar.
+    if (!esStaff(req.sesion) && uidSolicitante) {
+      let abiertas = 0;
+      try {
+        const snapAbiertas = await db.collection("Solicitudes")
+          .where("uid_usuario", "==", uidSolicitante)
+          .where("status", "==", "En espera por aprobación")
+          .get();
+        abiertas = snapAbiertas.size;
+      } catch (e) {
+        console.warn("saveSolicitud: no se pudo contar las abiertas:", e.message);
+      }
+      if (abiertas >= MAX_SOLICITUDES_ABIERTAS) {
+        return res.status(409).json({
+          error: `Ya tienes ${MAX_SOLICITUDES_ABIERTAS} solicitudes esperando presupuesto. Cancela una o espera a que te respondan para pedir otra.`,
+          limite_solicitudes: true,
+        });
+      }
     }
 
     const solicitudData = {
@@ -4460,6 +4485,13 @@ const getSolicitudesByUsuarioAndStatus = async (req, res) => {
       }
     }
 
+    // Privacidad: sin contacto ni punto exacto del conductor hasta que acepte
+    // una propuesta (services/privacidadSolicitud.js). El personal ve todo.
+    if (!esStaff(req.sesion)) {
+      const { vistaParaTaller } = require("./privacidadSolicitud");
+      solicitudes = solicitudes.map(vistaParaTaller);
+    }
+
     return res.status(200).json(solicitudes);
   } catch (error) {
     console.error("Error al obtener solicitudes por status:", error);
@@ -4490,10 +4522,21 @@ const getSolicitudByServicioUid = async (req, res) => {
     if (!esStaff(req.sesion) && !esConductorDe(req.sesion, datos) && !esTallerDe(req.sesion, datos)) {
       if (negar(req, res, "solicitud ajena")) return;
     }
-    const solicitud = {
+    let solicitud = {
       id: docSnap.id,
       ...datos,
     };
+    // Un taller (p. ej. el de una solicitud dirigida a él) ve la zona y no el
+    // contacto hasta que el conductor le adjudica la solicitud.
+    if (!esStaff(req.sesion) && !esConductorDe(req.sesion, datos)) {
+      const priv = require("./privacidadSolicitud");
+      const adjudicada = esTallerDe(req.sesion, datos) && priv.adjudicadaA(datos, datos.uid_taller);
+      if (!adjudicada) {
+        solicitud = priv.vistaParaTaller(solicitud);
+      } else {
+        solicitud.ubicacion_aproximada = false;
+      }
+    }
     return res.status(200).json(solicitud);
   } catch (error) {
     console.error("Error al obtener solicitud por uid_servicio:", error);
@@ -4665,7 +4708,9 @@ const notifyTallerPropuestaAceptada = async (uid_taller, { esInspeccion = false 
 
 const savePropuesta = async (req, res) => {
   try {
-    const body = req.body || {};
+    // La app copia en el presupuesto la solicitud que vio: no se guarda el
+    // contacto del conductor ni su punto exacto (privacidadSolicitud.js).
+    const body = require("./privacidadSolicitud").limpiarCuerpoPropuesta(req.body || {});
 
      body.fecha_propuesta = admin.firestore.Timestamp.now();
 
@@ -5057,10 +5102,35 @@ const getPropuestasByStatus = async (req, res) => {
       return res.status(200).json([]);
     }
 
-    const propuestas = snapshot.docs.map((doc) => ({
+    const priv = require("./privacidadSolicitud");
+    let propuestas = snapshot.docs.map((doc) => ({
       id: doc.id,
       ...doc.data(),
     }));
+    if (!esStaff(req.sesion)) {
+      // Lo que no está aceptado se muestra como en la lista abierta; lo
+      // aceptado, con la ubicación exacta y el nombre de su solicitud.
+      const ids = [...new Set(propuestas.filter((p) => priv.estaAceptada(p.status) && p.uid_solicitud).map((p) => String(p.uid_solicitud)))];
+      const exactas = {};
+      for (let i = 0; i < ids.length; i += 10) {
+        const refs = ids.slice(i, i + 10).map((id) => db.collection("Solicitudes").doc(id));
+        const snaps = await db.getAll(...refs);
+        snaps.forEach((sn) => { if (sn.exists) exactas[sn.id] = sn.data() || {}; });
+      }
+      propuestas = propuestas.map((p) => {
+        const sol = priv.estaAceptada(p.status) ? exactas[String(p.uid_solicitud || '')] : null;
+        // Doble candado: la propuesta aceptada Y la solicitud adjudicada a este taller.
+        if (!sol || !priv.adjudicadaA(sol, p.uid_taller)) return priv.vistaParaTaller(p);
+        const sinCopias = { ...p };
+        priv.CAMPOS_PRIVADOS.forEach((k) => delete sinCopias[k]);
+        // Adjudicada: los datos del conductor tal como están en la solicitud.
+        const delConductor = {};
+        ['nombre_usuario', 'latitude', 'longitude', ...priv.CAMPOS_PRIVADOS].forEach((k) => {
+          if (sol[k] != null) delConductor[k] = sol[k];
+        });
+        return { ...sinCopias, ...delConductor, ubicacion_aproximada: false };
+      });
+    }
 
     return res.status(200).json(propuestas);
   } catch (error) {
@@ -5151,6 +5221,8 @@ const ReportarPagoData = async (req, res) => {
         fechaPago: date == undefined ? "" : date,
         metodo: paymentMethod == undefined ? "" : paymentMethod,
         monto: montoPago == undefined ? "" : montoPago,
+        // USD o VES: lo elige el negocio en efectivo; en los demás, el del método.
+        moneda: reportePago.monedaDe(req.body),
         numReferencia: cod_ref == undefined ? "" : cod_ref,
         telefono: telefono == undefined ? "" : telefono,
         comprobante: imageUrl,
