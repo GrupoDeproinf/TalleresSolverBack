@@ -76,7 +76,10 @@ Object.defineProperty(real, 'messaging', { value: admin.messaging, configurable:
 const U = require('../src/services/usuarios.services');
 const { armarTraza } = require('../src/services/trazaSolicitud');
 
+// Cada envío cierra las anteriores: aquí se prueba la traza, no el tope de
+// solicitudes abiertas (probar-tope-solicitudes.js).
 const llamar = (body) => new Promise((resolve) => {
+  Object.values(datos.Solicitudes || {}).forEach((d) => { d.status = 'Cancelado'; });
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(d) { resolve({ status: this.statusCode, data: d }); }, send(d) { resolve({ status: this.statusCode, data: d }); } };
   U.saveSolicitud({ body, sesion: null }, res);
 });

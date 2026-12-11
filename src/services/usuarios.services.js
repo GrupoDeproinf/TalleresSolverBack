@@ -4102,6 +4102,8 @@ const filterTalleresCercanos = (talleres, userLat, userLng, radiusKm = 10, limit
     .slice(0, limit);
 };
 
+const MAX_SOLICITUDES_ABIERTAS = 3;
+
 const saveSolicitud = async (req, res) => {
   try {
     let {
@@ -4143,6 +4145,29 @@ const saveSolicitud = async (req, res) => {
       return res.status(400).json({
         error: "No puedes pedirle un servicio a tu propio taller.",
       });
+    }
+
+    // Hasta MAX_SOLICITUDES_ABIERTAS esperando presupuesto a la vez (decisión
+    // del dueño, 10 dic 2026; antes la app permitía una sola desde el botón
+    // central y ninguna regla desde las otras entradas). Tope suave: si no se
+    // puede contar, se deja pasar.
+    if (!esStaff(req.sesion) && uidSolicitante) {
+      let abiertas = 0;
+      try {
+        const snapAbiertas = await db.collection("Solicitudes")
+          .where("uid_usuario", "==", uidSolicitante)
+          .where("status", "==", "En espera por aprobación")
+          .get();
+        abiertas = snapAbiertas.size;
+      } catch (e) {
+        console.warn("saveSolicitud: no se pudo contar las abiertas:", e.message);
+      }
+      if (abiertas >= MAX_SOLICITUDES_ABIERTAS) {
+        return res.status(409).json({
+          error: `Ya tienes ${MAX_SOLICITUDES_ABIERTAS} solicitudes esperando presupuesto. Cancela una o espera a que te respondan para pedir otra.`,
+          limite_solicitudes: true,
+        });
+      }
     }
 
     const solicitudData = {
@@ -5196,6 +5221,8 @@ const ReportarPagoData = async (req, res) => {
         fechaPago: date == undefined ? "" : date,
         metodo: paymentMethod == undefined ? "" : paymentMethod,
         monto: montoPago == undefined ? "" : montoPago,
+        // USD o VES: lo elige el negocio en efectivo; en los demás, el del método.
+        moneda: reportePago.monedaDe(req.body),
         numReferencia: cod_ref == undefined ? "" : cod_ref,
         telefono: telefono == undefined ? "" : telefono,
         comprobante: imageUrl,
