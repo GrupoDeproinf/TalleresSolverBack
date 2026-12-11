@@ -228,6 +228,12 @@ const pagos = () => Object.values(datos.Subscripciones);
   const dueno = limpiarUsuarioPublico(ficha, { uid: 't1' }, 't1');
   ok(dueno.pago_pendiente && dueno.subscripcion_actual.comprobante_pago, 'el dueño sí lo ve', dueno);
 
+  process.stdout.write('Moneda del monto\n');
+  const { monedaDe } = require('../src/services/reportePago');
+  ok(monedaDe({ paymentMethod: 'Efectivo', monedaPago: 'ves' }) === 'VES' && monedaDe({ paymentMethod: 'Efectivo', monedaPago: 'USD' }) === 'USD', 'efectivo: la que elige el negocio');
+  ok(monedaDe({ paymentMethod: 'Efectivo' }) === 'USD' && monedaDe({ paymentMethod: 'Pago Móvil' }) === 'VES' && monedaDe({ paymentMethod: 'Transferencia' }) === 'VES' && monedaDe({ paymentMethod: 'Zelle', monedaPago: 'EUR' }) === 'USD', 'sin elección (app anterior) o inválida: la del método');
+  ok(huellaDe({ paymentMethod: 'Efectivo', montoPago: '10' }) === huellaDe({ paymentMethod: 'Efectivo', montoPago: '10', monedaPago: '' }) && huellaDe({ paymentMethod: 'Efectivo', montoPago: '10', monedaPago: 'USD' }) !== huellaDe({ paymentMethod: 'Efectivo', montoPago: '10', monedaPago: 'VES' }), 'huella: igual sin moneda (apps viejas); distinta si cambia la moneda');
+
   console.log = g[0]; console.error = g[1];
   process.stdout.write(fallos ? `\n${fallos} fallo(s)\n` : '\nTodo bien\n');
   process.exit(fallos ? 1 : 0);
